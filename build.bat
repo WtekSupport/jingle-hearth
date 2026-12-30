@@ -70,7 +70,7 @@ echo [2/3] Compiling resources...
 rc.exe /nologo /c65001 /fo"%BUILD_DIR%\resource.res" "%SCRIPT_DIR%src\resource.rc" || exit /b 1
 
 echo [3/3] Compiling and linking Fireplace.scr (x64, static CRT /MT)...
-cl.exe /nologo /std:c++17 /O2 /MT /utf-8 /EHsc /W3 /DNDEBUG ^
+cl.exe /nologo /std:c++17 /O2 /GL /MT /utf-8 /EHsc /W3 /DNDEBUG ^
     /DUNICODE /D_UNICODE /DNOMINMAX /DWIN32_LEAN_AND_MEAN ^
     /I"%SCRIPT_DIR%src" /I"%GEN_DIR%" ^
     "%SCRIPT_DIR%src\main.cpp" ^
@@ -88,7 +88,7 @@ for %%A in ("%SCRIPT_DIR%Fireplace.scr") do echo [OK] Built Fireplace.scr (%%~zA
 exit /b 0
 
 :compile
-"%FXC%" /T %3 /E %2 /O3 /nologo /I"%SH%" /Vn g_%4 /Fh "%GEN_DIR%\%4.h" "%SH%\%1"
+"%FXC%" /T %3 /E %2 /O2 /Qstrip_reflect /Qstrip_debug /Qstrip_priv /nologo /I"%SH%" /Vn g_%4 /Fh "%GEN_DIR%\%4.h" "%SH%\%1"
 if errorlevel 1 (
     echo [ERROR] Failed to compile %1:%2
     exit /b 1
