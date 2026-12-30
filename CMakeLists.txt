@@ -24,7 +24,7 @@ function(compile_shader FILE ENTRY PROFILE VAR_NAME)
     set(OUT_H "${SHADER_GEN_DIR}/${VAR_NAME}.h")
     add_custom_command(
         OUTPUT "${OUT_H}"
-        COMMAND "${FXC_EXECUTABLE}" /T ${PROFILE} /E ${ENTRY} /O3 /nologo /I "${CMAKE_SOURCE_DIR}/shaders" /Vn g_${VAR_NAME} /Fh "${OUT_H}" "${CMAKE_SOURCE_DIR}/shaders/${FILE}"
+        COMMAND "${FXC_EXECUTABLE}" /T ${PROFILE} /E ${ENTRY} /O2 /Qstrip_reflect /Qstrip_debug /Qstrip_priv /nologo /I "${CMAKE_SOURCE_DIR}/shaders" /Vn g_${VAR_NAME} /Fh "${OUT_H}" "${CMAKE_SOURCE_DIR}/shaders/${FILE}"
         DEPENDS "${CMAKE_SOURCE_DIR}/shaders/${FILE}" "${CMAKE_SOURCE_DIR}/shaders/common.hlsli"
         COMMENT "Compiling shader ${FILE}:${ENTRY} (${PROFILE})"
     )
