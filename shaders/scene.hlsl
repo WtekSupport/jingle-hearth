@@ -40,6 +40,11 @@ VSOut VSFullscreen(uint vid : SV_VertexID)
 #define MAT_BUNNY_PNK 21
 #define MAT_BUNNY_EYE 22
 #define MAT_STAR_GLS  23
+#define MAT_RIBBON_R  24
+#define MAT_RIBBON_G  25
+#define MAT_GIFT_G    26
+#define MAT_GIFT_R    27
+#define MAT_GIFT_B    28
 
 float sdTorusZ(float3 p, float2 t)
 {
@@ -505,6 +510,110 @@ float2 MapScene(float3 p, out int outMat)
         }
     }
 
+    // 9.5 Realistic folded red satin Christmas bow centered above the fireplace (conservative bound)
+    if (gDecorEnabled > 0.5)
+    {
+        float bowBound = sdBox(p - float3(0.0, 1.34, 0.54), float3(0.28, 0.30, 0.12));
+        if (bowBound < d)
+        {
+            if (bowBound > 0.025)
+            {
+                d = min(d, bowBound);
+            }
+            else
+            {
+                float3 bwp = p - float3(0.0, 1.445, 0.535);
+                float bx = abs(bwp.x);
+
+                // Pinched wrapped center knot with gentle cloth gather creases
+                float knotCrease = sin(bwp.y * 95.0) * 0.0015;
+                float dKnot = sdRoundBox(bwp - float3(0, 0, 0.012), float3(0.028, 0.032, 0.022), 0.012) + knotCrease;
+
+                // Hollow folded teardrop satin ribbon loops (open shadowed fold inside!)
+                float u = saturate((bx - 0.015) / 0.155);
+                float arch = sin(u * 3.14159265);
+                float halfH = 0.016 + 0.044 * pow(max(1e-4, arch), 0.72);
+                float ly = bwp.y - 0.010 * u;
+                float zCenter = 0.018 * arch;
+                float zHalf   = 0.020 * arch;
+                float dShellZ = abs(abs(bwp.z - zCenter) - zHalf) - 0.0045;
+                float pleat   = sin(ly * 70.0) * 0.0016;
+                float dLoop   = max(max(dShellZ + pleat, abs(ly) - halfH), max(0.012 - bx, bx - 0.172)) * 0.75;
+
+                // Draped flat ribbon tails with soft S-curve ripple & V-shaped swallowtail notches
+                float v = saturate((-bwp.y - 0.015) / 0.275);
+                float tailCx    = 0.024 + 0.072 * v + sin(v * 4.5) * 0.010;
+                float tailZ     = 0.008 + sin(v * 6.5) * 0.009;
+                float tailHalfW = lerp(0.020, 0.032, v);
+                float tx = abs(bx - tailCx);
+                float dStrip = max(max(tx - tailHalfW, abs(bwp.z - tailZ) - 0.0042), max(bwp.y + 0.015, -bwp.y - 0.290));
+                float notchY = -0.290 + (tailHalfW - tx) * 0.85;
+                float dNotch = -(bwp.y - notchY);
+                float dTail  = max(dStrip, dNotch) * 0.78;
+
+                float dBow = min(dKnot, min(dLoop, dTail));
+                if (dBow < d) { d = dBow; outMat = MAT_RIBBON_R; }
+            }
+        }
+
+        // 9.6 Christmas gift boxes wrapped with crossed satin ribbons on the hearth between the candles
+        float giftsBoundL = sdBox(p - float3(-0.70, 0.11, 0.65), float3(0.24, 0.15, 0.22));
+        float giftsBoundR = sdBox(p - float3( 0.82, 0.12, 0.62), float3(0.26, 0.16, 0.24));
+        float giftsBound = min(giftsBoundL, giftsBoundR);
+        if (giftsBound < d)
+        {
+            if (giftsBound > 0.025)
+            {
+                d = min(d, giftsBound);
+            }
+            else
+            {
+                static const float3 kGiftPos[4] = {
+                    float3(-0.77, 0.005, 0.61), // Left emerald box with gold ribbon
+                    float3(-0.62, 0.005, 0.72), // Left small crimson box with gold ribbon
+                    float3( 0.76, 0.005, 0.58), // Right crimson box with gold ribbon
+                    float3( 0.93, 0.005, 0.69), // Right royal blue box with red ribbon
+                };
+                static const float3 kGiftSize[4] = {
+                    float3(0.085, 0.072, 0.082),
+                    float3(0.056, 0.048, 0.056),
+                    float3(0.088, 0.080, 0.084),
+                    float3(0.068, 0.058, 0.068),
+                };
+                static const float kGiftRot[4] = { 0.26, -0.34, -0.22, 0.31 };
+                static const int kGiftBoxMat[4] = { MAT_GIFT_G, MAT_GIFT_R, MAT_GIFT_R, MAT_GIFT_B };
+                static const int kGiftRibMat[4] = { MAT_RIBBON_G, MAT_RIBBON_G, MAT_RIBBON_G, MAT_RIBBON_R };
+
+                [loop]
+                for (int gi = 0; gi < 4; ++gi)
+                {
+                    float3 sz = kGiftSize[gi];
+                    float3 gp = p - (kGiftPos[gi] + float3(0, sz.y, 0));
+                    float cg = cos(kGiftRot[gi]), sg = sin(kGiftRot[gi]);
+                    gp.xz = float2(cg * gp.x - sg * gp.z, sg * gp.x + cg * gp.z);
+
+                    // Box body + slightly wider lid overhang
+                    float dBoxBody = sdRoundBox(gp, sz, 0.006);
+                    float dLid     = sdRoundBox(gp - float3(0, sz.y * 0.72, 0), float3(sz.x + 0.008, sz.y * 0.28, sz.z + 0.008), 0.005);
+                    float dGift    = min(dBoxBody, dLid);
+                    if (dGift < d) { d = dGift; outMat = kGiftBoxMat[gi]; }
+
+                    // Crossed satin ribbons hugging the box + cute tiny ribbon bow on top
+                    float rw = sz.x * 0.19;
+                    float dRibX = sdRoundBox(gp, float3(rw, sz.y + 0.006, sz.z + 0.012), 0.003);
+                    float dRibZ = sdRoundBox(gp, float3(sz.x + 0.012, sz.y + 0.006, rw), 0.003);
+                    float3 topP = gp - float3(0, sz.y + 0.016, 0);
+                    float dTopBow = min(
+                        sdTorusZ(float3(abs(topP.x) - rw * 1.15, topP.y, topP.z) * float3(0.85, 1.15, 1.0), float2(rw * 0.95, 0.007)),
+                        length(topP) - rw * 0.48
+                    );
+                    float dRib = min(min(dRibX, dRibZ), dTopBow);
+                    if (dRib < d) { d = dRib; outMat = kGiftRibMat[gi]; }
+                }
+            }
+        }
+    }
+
     // Optional centered clock kept compatible with settings toggle (conservative bound)
     if (gClockEnabled > 0.5)
     {
@@ -793,6 +902,13 @@ SceneOut PSScene(VSOut input)
         float hY = sin((p.y + be) * 165.0) * sin(p.x * 165.0);
         n = PerturbNormal(p, n, float3(be, be, be), 0.0035, hC, hX, hY, hC);
     }
+    else if (mat == MAT_RIBBON_R)
+    {
+        float hC = sin(p.y * 190.0) * 0.5 + ValueNoise3D(p * 75.0) * 0.5;
+        float hX = sin(p.y * 190.0) * 0.5 + ValueNoise3D((p + float3(be, 0, 0)) * 75.0) * 0.5;
+        float hY = sin((p.y + be) * 190.0) * 0.5 + ValueNoise3D((p + float3(0, be, 0)) * 75.0) * 0.5;
+        n = PerturbNormal(p, n, float3(be, be, be), 0.0025, hC, hX, hY, hC);
+    }
 
     if (mat == MAT_BRICK)
     {
@@ -985,6 +1101,40 @@ SceneOut PSScene(VSOut input)
         float fres = pow(max(1e-4, 1.0 - max(dot(n, viewDir), 0.0)), 1.8);
         emissive = gLightColor * sparkle + float3(0.62, 0.80, 1.0) * fres * 0.85
                  + float3(0.38, 0.30, 0.20) * (0.55 + 0.45 * sin(gTime * 1.8 + p.x * 16.0));
+    }
+    else if (mat == MAT_RIBBON_R)
+    {
+        // Deep ruby-crimson velvet satin with silky grazing sheen in firelight
+        albedo = float3(0.48, 0.022, 0.030);
+        metal = 0.18;
+        rough = 0.30;
+        float sheen = pow(max(1e-4, 1.0 - max(dot(n, viewDir), 0.0)), 2.0);
+        emissive = float3(0.52, 0.055, 0.045) * sheen * gLightIntensity * 0.28;
+    }
+    else if (mat == MAT_RIBBON_G)
+    {
+        // Shimmering gold satin gift ribbon
+        albedo = float3(0.88, 0.66, 0.22);
+        metal = 0.88;
+        rough = 0.22;
+    }
+    else if (mat == MAT_GIFT_G)
+    {
+        float tex = ValueNoise3D(p * 42.0);
+        albedo = lerp(float3(0.035, 0.16, 0.068), float3(0.055, 0.22, 0.092), tex);
+        rough = 0.68;
+    }
+    else if (mat == MAT_GIFT_R)
+    {
+        float tex = ValueNoise3D(p * 42.0);
+        albedo = lerp(float3(0.42, 0.036, 0.040), float3(0.56, 0.058, 0.058), tex);
+        rough = 0.66;
+    }
+    else if (mat == MAT_GIFT_B)
+    {
+        float tex = ValueNoise3D(p * 42.0);
+        albedo = lerp(float3(0.045, 0.095, 0.28), float3(0.075, 0.145, 0.38), tex);
+        rough = 0.66;
     }
 
     // 1. Primary dynamic firelight (with soft SDF shadows)
