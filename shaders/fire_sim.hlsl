@@ -50,7 +50,7 @@ void CSInject(uint3 id : SV_DispatchThreadID)
 
     // Distance to burning log surfaces
     float minD = 10.0;
-    [unroll]
+    [loop]
     for (int i = 0; i < 5; ++i)
     {
         float3 a, b; float r;
