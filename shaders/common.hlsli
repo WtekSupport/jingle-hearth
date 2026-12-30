@@ -120,7 +120,7 @@ float Fbm3D(float3 p)
     float sum = 0.0;
     float amp = 0.5;
     float freq = 1.0;
-    [unroll]
+    [loop]
     for (int i = 0; i < 4; ++i)
     {
         sum += amp * ValueNoise3D(p * freq);
