@@ -28,7 +28,7 @@ Warm up your winter evenings right on your desktop. **Jingle Hearth** is a tiny,
 - **Graceful Embers & Sparks** — GPU-simulated sparks burst on crackling wood pops and drift slowly upward in the live fire velocity field.
 - **Real-Time *Jingle Bells* & Fireplace Audio** — 48 kHz stereo float synthesis via WASAPI shared mode with bright bell chimes, rhythmic sleigh bells, warm pad & bass, wooden room reverb, low flame roar, and synchronized crackles. (Silently continues if no audio device is attached.)
 - **Proper Windows Screensaver Behavior** — supports `/s`, `/p <HWND>`, `/c`, `/c:<HWND>`, Per-Monitor DPI v2, multi-monitor setups (soft fire glow on brick or pure black on secondary screens), smooth 3 s fade-in and 150 ms fade-out on exit, settings stored in `HKCU\Software\Fireplace`.
-- **Single Self-Contained File** — static CRT (`/MT`), all 18 HLSL shaders pre-compiled with `fxc.exe` and embedded inside (~672 KB), no extra runtimes, no network, no telemetry, no admin rights required.
+- **Single Self-Contained File** — static CRT (`/MT`), all 18 HLSL shaders pre-compiled with `fxc.exe` and LZMS-compressed inside (**~298 KB**), no extra runtimes, no network, no telemetry, no admin rights required.
 
 ---
 
