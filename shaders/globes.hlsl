@@ -56,12 +56,12 @@ GlobeVSOut VSGlobes(uint vid : SV_VertexID, uint iid : SV_InstanceID)
 
     // Bounding billboard centered around the globe + pedestal (or hanging cap + string)
     float r = g.radius;
-    float lift = g.hoverAmt * (r * 0.08) * (1.0 - g.ornamentAmt);
+    float lift = g.hoverAmt * (r * 0.22) * (1.0 - g.ornamentAmt);
     float3 center = (g.ornamentAmt > 0.5)
         ? (g.basePos + float3(sin(g.swayAngle) * r * 0.35, r * 0.22, 0.0))
         : (g.basePos + float3(0.0, r * 1.15 + lift, 0.0));
     float halfW = r * 1.75;
-    float halfH = r * 1.85;
+    float halfH = r * 1.95;
 
     float3 wp = center + gCameraRight * (c.x * halfW) + gCameraUp * (c.y * halfH);
     o.pos = ProjectWorld(wp);
@@ -196,7 +196,7 @@ float4 PSGlobes(GlobeVSOut input) : SV_Target0
     float3 rd = normalize(gCameraFwd + ndc.x * gAspect * gFovScale * gCameraRight + ndc.y * gFovScale * gCameraUp);
     float sceneDepth = tSceneDepth.SampleLevel(sLinearClamp, uv, 0) * 12.0;
 
-    float lift = isOrnament ? 0.0 : (g.hoverAmt * (r * 0.05));
+    float lift = isOrnament ? 0.0 : (g.hoverAmt * (r * 0.20));
     float3 basePos = g.basePos;
     float pedH = r * 0.42;
     float3 sphereC = isOrnament
@@ -312,7 +312,7 @@ float4 PSGlobes(GlobeVSOut input) : SV_Target0
                 float d = sdOrnamentCap(p - sphereC, r, capMat);
                 if (d < r * 0.006)
                 {
-                    if (t < sceneDepth + 0.14)
+                    if (t < sceneDepth + 0.30)
                     {
                         hitPed = true;
                         tPedHit = t;
@@ -347,7 +347,7 @@ float4 PSGlobes(GlobeVSOut input) : SV_Target0
     // 3. 3D Ultra-Realistic Water-Filled Glass Snow Globe / Christmas Bauble
     // ------------------------------------------------------------
     float ts0, ts1;
-    float depthBias = isOrnament ? 0.16 : 0.03;
+    float depthBias = isOrnament ? 0.30 : 0.04;
     if (IntersectSphere(ro, rd, sphereC, r, ts0, ts1) && ts0 > 0.05 && ts0 < sceneDepth + depthBias)
     {
         // Only render glass if it is in front of the pedestal hit

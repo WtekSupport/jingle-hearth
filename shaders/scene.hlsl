@@ -62,8 +62,8 @@ float2 MapScene(float3 p, out int outMat)
     const float fh = 1.18;
     const float fd = 0.44;
 
-    // 1. Hearth floor slab
-    float dHearth = sdRoundBox(p - float3(0, -0.06, 0.25), float3(1.55, 0.065, 0.72), 0.02);
+    // 1. Wide, deep stone hearth tabletop (comfortably seats 80-90+ snow globes in staggered rows)
+    float dHearth = sdRoundBox(p - float3(0, -0.06, 0.56), float3(2.35, 0.065, 0.72), 0.02);
     if (dHearth < d) { d = dHearth; outMat = MAT_HEARTH; }
 
     // Firebox inner floor (ash & embers)
@@ -196,16 +196,16 @@ float2 MapScene(float3 p, out int outMat)
         }
     }
 
-    // 7. Wooden mantelpiece
-    float dMantelMain = sdRoundBox(p - float3(0, 1.48, 0.24), float3(1.56, 0.068, 0.26), 0.016);
-    float dMantelTrim = sdRoundBox(p - float3(0, 1.40, 0.22), float3(1.48, 0.032, 0.21), 0.010);
+    // 7. Wooden mantelpiece (slightly deepened for 2-3 comfortable staggered rows of globes)
+    float dMantelMain = sdRoundBox(p - float3(0, 1.48, 0.26), float3(1.60, 0.068, 0.28), 0.016);
+    float dMantelTrim = sdRoundBox(p - float3(0, 1.40, 0.23), float3(1.52, 0.032, 0.22), 0.010);
     float dMantel = min(dMantelMain, dMantelTrim);
     if (dMantel < d) { d = dMantel; outMat = MAT_MANTEL; }
 
     // 7.5 Two wooden side wall shelves (left above antique clock & right beside Christmas tree) with wrought-iron brackets
     {
-        // Left shelf: x in [-2.02, -1.04] (center -1.53, halfW 0.49), top surface y = 0.822, z in [0.10, 0.46]
-        float leftShBound = sdBox(p - float3(-1.53, 0.72, 0.28), float3(0.56, 0.20, 0.24));
+        // Left shelf: x in [-2.10, -1.02], top surface y = 0.822, z in [0.10, 0.50]
+        float leftShBound = sdBox(p - float3(-1.56, 0.72, 0.30), float3(0.60, 0.20, 0.26));
         if (leftShBound < d)
         {
             if (leftShBound > 0.025)
@@ -214,22 +214,22 @@ float2 MapScene(float3 p, out int outMat)
             }
             else
             {
-                float dShL = sdRoundBox(p - float3(-1.53, 0.790, 0.28), float3(0.49, 0.022, 0.18), 0.010);
+                float dShL = sdRoundBox(p - float3(-1.56, 0.790, 0.30), float3(0.54, 0.022, 0.20), 0.010);
                 if (dShL < d) { d = dShL; outMat = MAT_MANTEL; }
 
                 // Two wrought-iron support brackets under left shelf
                 float dBrkL = min(
-                    min(sdCapsule(p, float3(-1.86, 0.765, 0.14), float3(-1.86, 0.62, 0.14), 0.013),
-                        sdCapsule(p, float3(-1.86, 0.62, 0.14), float3(-1.86, 0.765, 0.40), 0.012)),
+                    min(sdCapsule(p, float3(-1.90, 0.765, 0.14), float3(-1.90, 0.62, 0.14), 0.013),
+                        sdCapsule(p, float3(-1.90, 0.62, 0.14), float3(-1.90, 0.765, 0.44), 0.012)),
                     min(sdCapsule(p, float3(-1.20, 0.765, 0.26), float3(-1.20, 0.62, 0.26), 0.013),
-                        sdCapsule(p, float3(-1.20, 0.62, 0.26), float3(-1.20, 0.765, 0.40), 0.012))
+                        sdCapsule(p, float3(-1.20, 0.62, 0.26), float3(-1.20, 0.765, 0.44), 0.012))
                 );
                 if (dBrkL < d) { d = dBrkL; outMat = MAT_IRON; }
             }
         }
 
-        // Right shelf: x in [1.04, 1.76] (center 1.40, halfW 0.36), top surface y = 0.822, z in [0.10, 0.46]
-        float rightShBound = sdBox(p - float3(1.40, 0.72, 0.28), float3(0.44, 0.20, 0.24));
+        // Right shelf: x in [1.02, 1.78], top surface y = 0.822, z in [0.10, 0.50]
+        float rightShBound = sdBox(p - float3(1.40, 0.72, 0.30), float3(0.46, 0.20, 0.26));
         if (rightShBound < d)
         {
             if (rightShBound > 0.025)
@@ -238,15 +238,15 @@ float2 MapScene(float3 p, out int outMat)
             }
             else
             {
-                float dShR = sdRoundBox(p - float3(1.40, 0.790, 0.28), float3(0.36, 0.022, 0.18), 0.010);
+                float dShR = sdRoundBox(p - float3(1.40, 0.790, 0.30), float3(0.38, 0.022, 0.20), 0.010);
                 if (dShR < d) { d = dShR; outMat = MAT_MANTEL; }
 
                 // Two wrought-iron support brackets under right shelf
                 float dBrkR = min(
                     min(sdCapsule(p, float3(1.16, 0.765, 0.26), float3(1.16, 0.62, 0.26), 0.013),
-                        sdCapsule(p, float3(1.16, 0.62, 0.26), float3(1.16, 0.765, 0.40), 0.012)),
-                    min(sdCapsule(p, float3(1.62, 0.765, 0.14), float3(1.62, 0.62, 0.14), 0.013),
-                        sdCapsule(p, float3(1.62, 0.62, 0.14), float3(1.62, 0.765, 0.40), 0.012))
+                        sdCapsule(p, float3(1.16, 0.62, 0.26), float3(1.16, 0.765, 0.44), 0.012)),
+                    min(sdCapsule(p, float3(1.64, 0.765, 0.14), float3(1.64, 0.62, 0.14), 0.013),
+                        sdCapsule(p, float3(1.64, 0.62, 0.14), float3(1.64, 0.765, 0.44), 0.012))
                 );
                 if (dBrkR < d) { d = dBrkR; outMat = MAT_IRON; }
             }
