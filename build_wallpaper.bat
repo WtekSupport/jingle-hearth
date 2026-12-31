@@ -34,7 +34,7 @@ if errorlevel 1 exit /b 1
 echo [1/2] Compiling resources...
 rc.exe /nologo /c65001 /fo"%BUILD_DIR%\resource.res" "%SCRIPT_DIR%src\resource.rc" || exit /b 1
 
-echo [2/2] Compiling and linking FireplaceWallpaper.exe (x64, silent / no audio, static CRT /MT)...
+echo [2/2] Compiling and linking FireplaceWallpaper.exe (x64, optional audio, static CRT /MT)...
 cl.exe /nologo /std:c++17 /O1 /Os /GL /Gy /Gw /MT /utf-8 /EHsc /W3 /DNDEBUG ^
     /DUNICODE /D_UNICODE /DNOMINMAX /DWIN32_LEAN_AND_MEAN /DFIREPLACE_WALLPAPER ^
     /I"%SCRIPT_DIR%src" /I"%GEN_DIR%" ^
@@ -44,13 +44,15 @@ cl.exe /nologo /std:c++17 /O1 /Os /GL /Gy /Gw /MT /utf-8 /EHsc /W3 /DNDEBUG ^
     /DUNICODE /D_UNICODE /DNOMINMAX /DWIN32_LEAN_AND_MEAN /DFIREPLACE_WALLPAPER ^
     /I"%SCRIPT_DIR%src" /I"%GEN_DIR%" ^
     "%SCRIPT_DIR%src\wallpaper_main.cpp" ^
+    "%SCRIPT_DIR%src\snow_globes.cpp" ^
+    "%SCRIPT_DIR%src\audio.cpp" ^
     "%SCRIPT_DIR%src\renderer.cpp" ^
     /Fo"%BUILD_DIR%\\" ^
     /Fe"%BUILD_DIR%\FireplaceWallpaper.exe" ^
     /link /SUBSYSTEM:WINDOWS /LTCG /OPT:REF /OPT:ICF ^
     "%BUILD_DIR%\wp_settings.obj" ^
     "%BUILD_DIR%\resource.res" ^
-    cabinet.lib d3d11.lib dxgi.lib comctl32.lib advapi32.lib user32.lib gdi32.lib shell32.lib || exit /b 1
+    cabinet.lib d3d11.lib dxgi.lib ole32.lib avrt.lib gdiplus.lib shlwapi.lib comctl32.lib advapi32.lib user32.lib gdi32.lib shell32.lib || exit /b 1
 
 copy /y "%BUILD_DIR%\FireplaceWallpaper.exe" "%SCRIPT_DIR%FireplaceWallpaper.exe" >nul
 for %%A in ("%SCRIPT_DIR%FireplaceWallpaper.exe") do echo [OK] Built FireplaceWallpaper.exe (%%~zA bytes)

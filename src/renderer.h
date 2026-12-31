@@ -4,9 +4,20 @@
 #include <dxgi.h>
 #include <wrl/client.h>
 #include <vector>
+#include <cstdint>
 #include "settings.h"
 
 using Microsoft::WRL::ComPtr;
+
+struct SnowGlobeRenderItem
+{
+    float basePos[3];
+    float radius;
+    UINT  iconIndex;
+    float seed;
+    float hoverAmt;
+    float selectAmt;
+};
 
 class SecondaryOutput
 {
@@ -29,6 +40,11 @@ public:
     void Resize(UINT width, UINT height);
     void RenderFrame(float dt, float crackleBurstStrength, float& outLiveFireIntensity);
     void Shutdown();
+
+    // Optional 3D raytraced glass snow globes (used by live wallpaper)
+    void SetSnowGlobes(const std::vector<SnowGlobeRenderItem>& items, const std::vector<uint8_t>& iconAtlasRGBA, UINT iconSize, UINT iconCount);
+    void UpdateSnowGlobeStates(const std::vector<SnowGlobeRenderItem>& items);
+    void ClearSnowGlobes();
 
     bool IsDeviceOk() const { return m_deviceOk; }
 
@@ -70,6 +86,8 @@ private:
     ComPtr<ID3D11PixelShader>   m_psFireRaymarch;
     ComPtr<ID3D11VertexShader>  m_vsSparks;
     ComPtr<ID3D11PixelShader>   m_psSparks;
+    ComPtr<ID3D11VertexShader>  m_vsGlobes;
+    ComPtr<ID3D11PixelShader>   m_psGlobes;
     ComPtr<ID3D11PixelShader>   m_psBloomThreshold;
     ComPtr<ID3D11PixelShader>   m_psBloomBlurH;
     ComPtr<ID3D11PixelShader>   m_psBloomBlurV;
@@ -80,6 +98,7 @@ private:
     ComPtr<ID3D11Buffer>        m_cbFrame;
     ComPtr<ID3D11SamplerState>  m_samplerLinear;
     ComPtr<ID3D11BlendState>    m_blendAdditive;
+    ComPtr<ID3D11BlendState>    m_blendAlpha;
     ComPtr<ID3D11BlendState>    m_blendOpaque;
     ComPtr<ID3D11DepthStencilState> m_dsWrite;
     ComPtr<ID3D11DepthStencilState> m_dsDisabled;
@@ -100,6 +119,14 @@ private:
     ComPtr<ID3D11Buffer> m_sparkBuf;
     ComPtr<ID3D11ShaderResourceView> m_sparkSRV;
     ComPtr<ID3D11UnorderedAccessView> m_sparkUAV;
+
+    // 3D Snow Globes GPU resources
+    UINT m_globeCount = 0;
+    UINT m_globeCapacity = 0;
+    ComPtr<ID3D11Buffer> m_globeBuf;
+    ComPtr<ID3D11ShaderResourceView> m_globeSRV;
+    ComPtr<ID3D11Texture2D> m_globeIconArray;
+    ComPtr<ID3D11ShaderResourceView> m_globeIconSRV;
 
     // 2D Render Targets
     struct RT2D {

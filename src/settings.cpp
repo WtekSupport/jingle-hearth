@@ -49,6 +49,7 @@ void LoadSettings(Settings& out)
 
     out.decorEnabled = ReadDword(hKey, L"DecorEnabled", out.decorEnabled ? 1 : 0) != 0;
     out.clockEnabled = ReadDword(hKey, L"ClockEnabled", out.clockEnabled ? 1 : 0) != 0;
+    out.wallpaperSoundEnabled = ReadDword(hKey, L"WallpaperSound", out.wallpaperSoundEnabled ? 1 : 0) != 0;
 
     RegCloseKey(hKey);
 }
@@ -66,6 +67,7 @@ void SaveSettings(const Settings& s)
     WriteDword(hKey, L"OtherMonitors", static_cast<DWORD>(s.otherMonitors));
     WriteDword(hKey, L"DecorEnabled", s.decorEnabled ? 1 : 0);
     WriteDword(hKey, L"ClockEnabled", s.clockEnabled ? 1 : 0);
+    WriteDword(hKey, L"WallpaperSound", s.wallpaperSoundEnabled ? 1 : 0);
 
     RegCloseKey(hKey);
 }
@@ -132,10 +134,6 @@ static INT_PTR CALLBACK SettingsDlgProc(HWND hDlg, UINT msg, WPARAM wParam, LPAR
         ApplySettingsToControls(hDlg, ctx->temp);
 #ifdef FIREPLACE_WALLPAPER
         SetWindowTextW(hDlg, L"Settings — Fireplace Wallpaper");
-        EnableWindow(GetDlgItem(hDlg, IDC_MUSIC_VOL_SLIDER), FALSE);
-        EnableWindow(GetDlgItem(hDlg, IDC_FIRE_VOL_SLIDER), FALSE);
-        SetDlgItemTextW(hDlg, IDC_MUSIC_VOL_VALUE, L"Off");
-        SetDlgItemTextW(hDlg, IDC_FIRE_VOL_VALUE, L"Off");
 #endif
         return TRUE;
     }
@@ -165,10 +163,6 @@ static INT_PTR CALLBACK SettingsDlgProc(HWND hDlg, UINT msg, WPARAM wParam, LPAR
         case IDC_DEFAULTS_BTN:
             ctx->temp = Settings::Defaults();
             ApplySettingsToControls(hDlg, ctx->temp);
-#ifdef FIREPLACE_WALLPAPER
-            SetDlgItemTextW(hDlg, IDC_MUSIC_VOL_VALUE, L"Off");
-            SetDlgItemTextW(hDlg, IDC_FIRE_VOL_VALUE, L"Off");
-#endif
             return TRUE;
 
         case IDOK:

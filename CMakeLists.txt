@@ -58,6 +58,9 @@ compile_shader(fire_render.hlsl PSFireRaymarch   ps_5_0 ps_fire_raymarch)
 compile_shader(fire_render.hlsl VSSparks         vs_5_0 vs_sparks)
 compile_shader(fire_render.hlsl PSSparks         ps_5_0 ps_sparks)
 
+compile_shader(globes.hlsl      VSGlobes         vs_5_0 vs_globes)
+compile_shader(globes.hlsl      PSGlobes         ps_5_0 ps_globes)
+
 compile_shader(post.hlsl        PSBloomThreshold ps_5_0 ps_bloom_threshold)
 compile_shader(post.hlsl        PSBloomBlurH     ps_5_0 ps_bloom_blur_h)
 compile_shader(post.hlsl        PSBloomBlurV     ps_5_0 ps_bloom_blur_v)

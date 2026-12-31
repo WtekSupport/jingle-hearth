@@ -61,6 +61,9 @@ call :compile fire_render.hlsl PSFireRaymarch   ps_5_0 ps_fire_raymarch  || exit
 call :compile fire_render.hlsl VSSparks         vs_5_0 vs_sparks         || exit /b 1
 call :compile fire_render.hlsl PSSparks         ps_5_0 ps_sparks         || exit /b 1
 
+call :compile globes.hlsl      VSGlobes         vs_5_0 vs_globes         || exit /b 1
+call :compile globes.hlsl      PSGlobes         ps_5_0 ps_globes         || exit /b 1
+
 call :compile post.hlsl        PSBloomThreshold ps_5_0 ps_bloom_threshold || exit /b 1
 call :compile post.hlsl        PSBloomBlurH     ps_5_0 ps_bloom_blur_h    || exit /b 1
 call :compile post.hlsl        PSBloomBlurV     ps_5_0 ps_bloom_blur_v    || exit /b 1
@@ -85,6 +88,8 @@ if not exist "%BUILD_DIR%\pack_shaders.exe" (
     ps_fire_raymarch="%GEN_DIR%\ps_fire_raymarch.cso" ^
     vs_sparks="%GEN_DIR%\vs_sparks.cso" ^
     ps_sparks="%GEN_DIR%\ps_sparks.cso" ^
+    vs_globes="%GEN_DIR%\vs_globes.cso" ^
+    ps_globes="%GEN_DIR%\ps_globes.cso" ^
     ps_bloom_threshold="%GEN_DIR%\ps_bloom_threshold.cso" ^
     ps_bloom_blur_h="%GEN_DIR%\ps_bloom_blur_h.cso" ^
     ps_bloom_blur_v="%GEN_DIR%\ps_bloom_blur_v.cso" ^

@@ -31,6 +31,7 @@ struct Settings
     OtherMonitorsMode otherMonitors = OtherMonitorsMode::Glow;
     bool decorEnabled = true;
     bool clockEnabled = false;
+    bool wallpaperSoundEnabled = false;
 
     static Settings Defaults() { return Settings{}; }
 };

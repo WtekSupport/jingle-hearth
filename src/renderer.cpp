@@ -243,6 +243,15 @@ bool FireplaceRenderer::CreateDeviceAndResources()
     bd.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
     m_device->CreateBlendState(&bd, m_blendAdditive.ReleaseAndGetAddressOf());
 
+    bd.RenderTarget[0].BlendEnable = TRUE;
+    bd.RenderTarget[0].SrcBlend = D3D11_BLEND_SRC_ALPHA;
+    bd.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+    bd.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+    bd.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
+    bd.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+    bd.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+    m_device->CreateBlendState(&bd, m_blendAlpha.ReleaseAndGetAddressOf());
+
     bd.RenderTarget[0].BlendEnable = FALSE;
     m_device->CreateBlendState(&bd, m_blendOpaque.ReleaseAndGetAddressOf());
 
@@ -301,6 +310,8 @@ bool FireplaceRenderer::CreateShaders()
     if (FAILED(m_device->CreatePixelShader(ptr(SHADER_ps_fire_raymarch), len(SHADER_ps_fire_raymarch), nullptr, m_psFireRaymarch.ReleaseAndGetAddressOf()))) return false;
     if (FAILED(m_device->CreateVertexShader(ptr(SHADER_vs_sparks), len(SHADER_vs_sparks), nullptr, m_vsSparks.ReleaseAndGetAddressOf()))) return false;
     if (FAILED(m_device->CreatePixelShader(ptr(SHADER_ps_sparks), len(SHADER_ps_sparks), nullptr, m_psSparks.ReleaseAndGetAddressOf()))) return false;
+    if (FAILED(m_device->CreateVertexShader(ptr(SHADER_vs_globes), len(SHADER_vs_globes), nullptr, m_vsGlobes.ReleaseAndGetAddressOf()))) return false;
+    if (FAILED(m_device->CreatePixelShader(ptr(SHADER_ps_globes), len(SHADER_ps_globes), nullptr, m_psGlobes.ReleaseAndGetAddressOf()))) return false;
     if (FAILED(m_device->CreatePixelShader(ptr(SHADER_ps_bloom_threshold), len(SHADER_ps_bloom_threshold), nullptr, m_psBloomThreshold.ReleaseAndGetAddressOf()))) return false;
     if (FAILED(m_device->CreatePixelShader(ptr(SHADER_ps_bloom_blur_h), len(SHADER_ps_bloom_blur_h), nullptr, m_psBloomBlurH.ReleaseAndGetAddressOf()))) return false;
     if (FAILED(m_device->CreatePixelShader(ptr(SHADER_ps_bloom_blur_v), len(SHADER_ps_bloom_blur_v), nullptr, m_psBloomBlurV.ReleaseAndGetAddressOf()))) return false;
@@ -791,9 +802,28 @@ void FireplaceRenderer::RenderFrame(float dt, float crackleBurstStrength, float&
     m_ctx->VSSetShaderResources(4, 1, m_sparkSRV.GetAddressOf());
     m_ctx->DrawInstanced(6, m_sparkCount, 0, 0);
 
-    ID3D11ShaderResourceView* nullSRVs[5] = {};
-    m_ctx->PSSetShaderResources(0, 5, nullSRVs);
+    ID3D11ShaderResourceView* nullSRVs[7] = {};
+    m_ctx->PSSetShaderResources(0, 7, nullSRVs);
     m_ctx->VSSetShaderResources(4, 1, nullSRVs);
+
+    // Pass C2: 3D Ultra-Realistic Glass Snow Globes onto Scene HDR (before Bloom + ACES!)
+    if (m_globeCount > 0 && m_globeSRV && m_globeIconSRV)
+    {
+        setVP(m_width, m_height);
+        m_ctx->OMSetRenderTargets(1, m_sceneHDR.rtv.GetAddressOf(), nullptr);
+        m_ctx->OMSetDepthStencilState(m_dsDisabled.Get(), 0);
+        m_ctx->OMSetBlendState(m_blendAlpha.Get(), nullptr, 0xFFFFFFFF);
+        m_ctx->VSSetShader(m_vsGlobes.Get(), nullptr, 0);
+        m_ctx->PSSetShader(m_psGlobes.Get(), nullptr, 0);
+        m_ctx->VSSetShaderResources(5, 1, m_globeSRV.GetAddressOf());
+        m_ctx->PSSetShaderResources(3, 1, m_sceneDepthSRV.GetAddressOf());
+        m_ctx->PSSetShaderResources(5, 1, m_globeSRV.GetAddressOf());
+        m_ctx->PSSetShaderResources(6, 1, m_globeIconSRV.GetAddressOf());
+        m_ctx->DrawInstanced(6, m_globeCount, 0, 0);
+        m_ctx->PSSetShaderResources(0, 7, nullSRVs);
+        m_ctx->VSSetShaderResources(5, 1, nullSRVs);
+    }
+
     m_ctx->OMSetBlendState(m_blendOpaque.Get(), nullptr, 0xFFFFFFFF);
 
     // Pass D: Bloom threshold (half res)
@@ -855,8 +885,119 @@ void FireplaceRenderer::RenderFrame(float dt, float crackleBurstStrength, float&
     }
 }
 
+void FireplaceRenderer::SetSnowGlobes(const std::vector<SnowGlobeRenderItem>& items, const std::vector<uint8_t>& iconAtlasRGBA, UINT iconSize, UINT iconCount)
+{
+    if (!m_deviceOk || !m_device || items.empty() || iconCount == 0 || iconSize == 0)
+    {
+        ClearSnowGlobes();
+        return;
+    }
+
+    // Create Texture2DArray for all desktop icons
+    D3D11_TEXTURE2D_DESC td{};
+    td.Width = iconSize;
+    td.Height = iconSize;
+    td.MipLevels = 1;
+    td.ArraySize = iconCount;
+    td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    td.SampleDesc.Count = 1;
+    td.Usage = D3D11_USAGE_IMMUTABLE;
+    td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+
+    const UINT sliceBytes = iconSize * iconSize * 4;
+    if (iconAtlasRGBA.size() < static_cast<size_t>(sliceBytes) * iconCount)
+    {
+        ClearSnowGlobes();
+        return;
+    }
+
+    std::vector<D3D11_SUBRESOURCE_DATA> srds(iconCount);
+    for (UINT i = 0; i < iconCount; ++i)
+    {
+        srds[i].pSysMem = iconAtlasRGBA.data() + static_cast<size_t>(i) * sliceBytes;
+        srds[i].SysMemPitch = iconSize * 4;
+        srds[i].SysMemSlicePitch = sliceBytes;
+    }
+
+    m_globeIconSRV.Reset();
+    m_globeIconArray.Reset();
+    if (FAILED(m_device->CreateTexture2D(&td, srds.data(), m_globeIconArray.ReleaseAndGetAddressOf())))
+    {
+        ClearSnowGlobes();
+        return;
+    }
+
+    D3D11_SHADER_RESOURCE_VIEW_DESC srvd{};
+    srvd.Format = td.Format;
+    srvd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DARRAY;
+    srvd.Texture2DArray.MipLevels = 1;
+    srvd.Texture2DArray.ArraySize = iconCount;
+    if (FAILED(m_device->CreateShaderResourceView(m_globeIconArray.Get(), &srvd, m_globeIconSRV.ReleaseAndGetAddressOf())))
+    {
+        ClearSnowGlobes();
+        return;
+    }
+
+    UpdateSnowGlobeStates(items);
+}
+
+void FireplaceRenderer::UpdateSnowGlobeStates(const std::vector<SnowGlobeRenderItem>& items)
+{
+    if (!m_deviceOk || !m_device || !m_ctx)
+        return;
+
+    m_globeCount = static_cast<UINT>(items.size());
+    if (m_globeCount == 0)
+        return;
+
+    if (m_globeCount > m_globeCapacity || !m_globeBuf)
+    {
+        m_globeCapacity = std::max(m_globeCount, 64u);
+        D3D11_BUFFER_DESC bd{};
+        bd.ByteWidth = sizeof(SnowGlobeRenderItem) * m_globeCapacity;
+        bd.Usage = D3D11_USAGE_DYNAMIC;
+        bd.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+        bd.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
+        bd.StructureByteStride = sizeof(SnowGlobeRenderItem);
+        if (FAILED(m_device->CreateBuffer(&bd, nullptr, m_globeBuf.ReleaseAndGetAddressOf())))
+        {
+            m_globeCount = 0;
+            return;
+        }
+
+        D3D11_SHADER_RESOURCE_VIEW_DESC srvd{};
+        srvd.Format = DXGI_FORMAT_UNKNOWN;
+        srvd.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
+        srvd.Buffer.NumElements = m_globeCapacity;
+        if (FAILED(m_device->CreateShaderResourceView(m_globeBuf.Get(), &srvd, m_globeSRV.ReleaseAndGetAddressOf())))
+        {
+            m_globeCount = 0;
+            return;
+        }
+    }
+
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    if (SUCCEEDED(m_ctx->Map(m_globeBuf.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+    {
+        std::memcpy(mapped.pData, items.data(), sizeof(SnowGlobeRenderItem) * m_globeCount);
+        m_ctx->Unmap(m_globeBuf.Get(), 0);
+    }
+}
+
+void FireplaceRenderer::ClearSnowGlobes()
+{
+    m_globeCount = 0;
+    m_globeCapacity = 0;
+    m_globeSRV.Reset();
+    m_globeBuf.Reset();
+    m_globeIconSRV.Reset();
+    m_globeIconArray.Reset();
+}
+
 void FireplaceRenderer::Shutdown()
 {
+    ClearSnowGlobes();
     m_secondaries.clear();
     m_sceneHDR = {};
     m_fireHDR = {};

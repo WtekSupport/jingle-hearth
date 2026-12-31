@@ -5,7 +5,9 @@
 #include <algorithm>
 #include "resource.h"
 #include "settings.h"
+#include "audio.h"
 #include "renderer.h"
+#include "snow_globes.h"
 
 namespace
 {
@@ -14,7 +16,11 @@ namespace
     constexpr UINT IDM_SETTINGS      = 4001;
     constexpr UINT IDM_PAUSE         = 4002;
     constexpr UINT IDM_AUTOSTART     = 4003;
-    constexpr UINT IDM_EXIT          = 4004;
+    constexpr UINT IDM_SNOW_GLOBES   = 4004;
+    constexpr UINT IDM_REFRESH_ICONS = 4005;
+    constexpr UINT IDM_RESET_LAYOUT  = 4006;
+    constexpr UINT IDM_SOUND         = 4007;
+    constexpr UINT IDM_EXIT          = 4008;
 
     const wchar_t* kRunKeyPath       = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
     const wchar_t* kRunValueName     = L"FireplaceWallpaper";
@@ -34,7 +40,10 @@ namespace
         std::vector<MonitorInfoEx> monitors;
         std::vector<HWND> windows;
         FireplaceRenderer renderer;
+        SnowGlobeIcons snowGlobes;
+        AudioEngine audio;
         Settings settings;
+        bool audioActive = false;
         bool paused = false;
         bool shouldExit = false;
     };
@@ -135,6 +144,7 @@ namespace
             const RECT& mr = g_app.monitors[i].rect;
             g_app.renderer.AddSecondaryWindow(g_app.windows[i], mr.right - mr.left, mr.bottom - mr.top);
         }
+        g_app.snowGlobes.SyncToRenderer();
     }
 
     void DestroyWallpaperWindows()
@@ -188,6 +198,35 @@ namespace
         }
 
         InitRenderer();
+        if (!g_app.monitors.empty())
+            g_app.snowGlobes.UpdateLayout(g_app.monitors[0].rect);
+    }
+
+    void SyncAudioState()
+    {
+        bool wantAudio = g_app.settings.wallpaperSoundEnabled && !g_app.paused && !g_app.shouldExit;
+        if (wantAudio && !g_app.audioActive)
+        {
+            g_app.audio.Start(g_app.settings);
+            g_app.audioActive = true;
+        }
+        else if (!wantAudio && g_app.audioActive)
+        {
+            g_app.audio.BeginFadeOut();
+            Sleep(120);
+            g_app.audio.Stop();
+            g_app.audioActive = false;
+        }
+    }
+
+    void RestartAudioWithSettings()
+    {
+        if (g_app.audioActive)
+        {
+            g_app.audio.Stop();
+            g_app.audioActive = false;
+        }
+        SyncAudioState();
     }
 
     void ShowTrayMenu(HWND hwnd)
@@ -197,6 +236,10 @@ namespace
 
         HMENU menu = CreatePopupMenu();
         AppendMenuW(menu, MF_STRING, IDM_SETTINGS, L"Settings...");
+        AppendMenuW(menu, MF_STRING | (g_app.settings.wallpaperSoundEnabled ? MF_CHECKED : 0), IDM_SOUND, L"Sound");
+        AppendMenuW(menu, MF_STRING | (g_app.snowGlobes.IsEnabled() ? MF_CHECKED : 0), IDM_SNOW_GLOBES, L"Snow Globe Icons");
+        AppendMenuW(menu, MF_STRING, IDM_REFRESH_ICONS, L"Refresh Icons");
+        AppendMenuW(menu, MF_STRING, IDM_RESET_LAYOUT, L"Reset Globe Layout");
         AppendMenuW(menu, MF_STRING | (g_app.paused ? MF_CHECKED : 0), IDM_PAUSE, L"Pause");
         AppendMenuW(menu, MF_STRING | (IsAutostartEnabled() ? MF_CHECKED : 0), IDM_AUTOSTART, L"Start with Windows");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
@@ -224,7 +267,7 @@ namespace
             GetSystemMetrics(SM_CYSMICON),
             LR_DEFAULTCOLOR));
         g_app.nid.hIcon = hTrayIcon ? hTrayIcon : LoadIconW(g_app.hInst, MAKEINTRESOURCEW(IDI_MAIN));
-        wcscpy_s(g_app.nid.szTip, L"Fireplace Live Wallpaper (No Sound)");
+        wcscpy_s(g_app.nid.szTip, L"Fireplace Live Wallpaper");
         Shell_NotifyIconW(NIM_ADD, &g_app.nid);
     }
 
@@ -257,7 +300,11 @@ namespace
             else if (lParam == WM_LBUTTONDBLCLK)
             {
                 if (ShowSettingsDialog(g_app.hInst, hwnd, g_app.settings))
+                {
                     InitRenderer();
+                    RestartAudioWithSettings();
+                }
+                return 0;
             }
             return 0;
 
@@ -266,11 +313,33 @@ namespace
             {
             case IDM_SETTINGS:
                 if (ShowSettingsDialog(g_app.hInst, hwnd, g_app.settings))
+                {
                     InitRenderer();
+                    RestartAudioWithSettings();
+                }
+                return 0;
+
+            case IDM_SOUND:
+                g_app.settings.wallpaperSoundEnabled = !g_app.settings.wallpaperSoundEnabled;
+                SaveSettings(g_app.settings);
+                SyncAudioState();
+                return 0;
+
+            case IDM_SNOW_GLOBES:
+                g_app.snowGlobes.SetEnabled(!g_app.snowGlobes.IsEnabled());
+                return 0;
+
+            case IDM_REFRESH_ICONS:
+                g_app.snowGlobes.RefreshIcons();
+                return 0;
+
+            case IDM_RESET_LAYOUT:
+                g_app.snowGlobes.ResetLayout();
                 return 0;
 
             case IDM_PAUSE:
                 g_app.paused = !g_app.paused;
+                SyncAudioState();
                 return 0;
 
             case IDM_AUTOSTART:
@@ -339,6 +408,9 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int)
 
     AddTrayIcon(g_app.msgHwnd);
     CreateWallpaperWindows();
+    if (!g_app.monitors.empty())
+        g_app.snowGlobes.Initialize(hInst, g_app.monitors[0].rect, &g_app.renderer);
+    SyncAudioState();
 
     LARGE_INTEGER freq{}, last{};
     QueryPerformanceFrequency(&freq);
@@ -368,10 +440,25 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int)
         last = now;
         dt = std::max(0.001f, std::min(dt, 0.1f));
 
+        float burst = 0.0f;
+        if (g_app.audioActive)
+            g_app.audio.ConsumeCrackleBurst(burst);
+
         float liveI = 1.0f;
-        g_app.renderer.RenderFrame(dt, 0.0f, liveI);
+        g_app.renderer.RenderFrame(dt, burst, liveI);
+        if (g_app.audioActive)
+            g_app.audio.SetFireIntensity(liveI);
+        g_app.snowGlobes.Tick(dt);
     }
 
+    if (g_app.audioActive)
+    {
+        g_app.audio.BeginFadeOut();
+        Sleep(155);
+        g_app.audio.Stop();
+        g_app.audioActive = false;
+    }
+    g_app.snowGlobes.Shutdown();
     RemoveTrayIcon();
     DestroyWallpaperWindows();
     // Ask Windows to repaint the static desktop wallpaper cleanly on exit
