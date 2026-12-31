@@ -11,15 +11,15 @@ enum class QualityMode : DWORD
 
 enum class FireIntensity : DWORD
 {
-    Smoldering = 0, // Тлеющий
-    Calm       = 1, // Спокойный
-    Bright     = 2, // Яркий
+    Smoldering = 0, // Smoldering embers
+    Calm       = 1, // Medium fire
+    Bright     = 2, // Large roaring fire
 };
 
 enum class OtherMonitorsMode : DWORD
 {
-    Glow  = 0, // Отсвет
-    Black = 1, // Чёрный
+    Glow  = 0, // Warm glow
+    Black = 1, // Pure black
 };
 
 struct Settings

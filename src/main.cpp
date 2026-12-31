@@ -181,7 +181,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR cmdLine, int)
         wc.lpszClassName = L"FireplacePreviewClass";
         RegisterClassExW(&wc);
 
-        HWND hwnd = CreateWindowExW(0, wc.lpszClassName, L"Камин",
+        HWND hwnd = CreateWindowExW(0, wc.lpszClassName, L"Fireplace",
             WS_CHILD | WS_VISIBLE, 0, 0, w, h, parentHwnd, nullptr, hInst, nullptr);
         if (!hwnd) return 0;
 
@@ -243,7 +243,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR cmdLine, int)
     {
         const RECT& r = g_monitors[i].rect;
         HWND hw = CreateWindowExW(
-            WS_EX_TOPMOST, wc.lpszClassName, L"Камин",
+            WS_EX_TOPMOST, wc.lpszClassName, L"Fireplace",
             WS_POPUP | WS_VISIBLE,
             r.left, r.top, r.right - r.left, r.bottom - r.top,
             nullptr, nullptr, hInst, nullptr);

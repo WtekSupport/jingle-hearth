@@ -115,21 +115,28 @@ static INT_PTR CALLBACK SettingsDlgProc(HWND hDlg, UINT msg, WPARAM wParam, LPAR
         SendDlgItemMessageW(hDlg, IDC_FIRE_VOL_SLIDER, TBM_SETTICFREQ, 10, 0);
 
         HWND qCombo = GetDlgItem(hDlg, IDC_QUALITY_COMBO);
-        SendMessageW(qCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Авто"));
-        SendMessageW(qCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Низкое"));
-        SendMessageW(qCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Среднее"));
-        SendMessageW(qCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Высокое"));
+        SendMessageW(qCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Auto"));
+        SendMessageW(qCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Low"));
+        SendMessageW(qCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Medium"));
+        SendMessageW(qCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"High"));
 
         HWND iCombo = GetDlgItem(hDlg, IDC_INTENSITY_COMBO);
-        SendMessageW(iCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Тлеющий"));
-        SendMessageW(iCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Спокойный"));
-        SendMessageW(iCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Яркий"));
+        SendMessageW(iCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Smoldering embers"));
+        SendMessageW(iCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Medium"));
+        SendMessageW(iCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Large"));
 
         HWND mCombo = GetDlgItem(hDlg, IDC_MONITORS_COMBO);
-        SendMessageW(mCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Отсвет"));
-        SendMessageW(mCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Чёрный"));
+        SendMessageW(mCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Glow"));
+        SendMessageW(mCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Black"));
 
         ApplySettingsToControls(hDlg, ctx->temp);
+#ifdef FIREPLACE_WALLPAPER
+        SetWindowTextW(hDlg, L"Settings — Fireplace Wallpaper");
+        EnableWindow(GetDlgItem(hDlg, IDC_MUSIC_VOL_SLIDER), FALSE);
+        EnableWindow(GetDlgItem(hDlg, IDC_FIRE_VOL_SLIDER), FALSE);
+        SetDlgItemTextW(hDlg, IDC_MUSIC_VOL_VALUE, L"Off");
+        SetDlgItemTextW(hDlg, IDC_FIRE_VOL_VALUE, L"Off");
+#endif
         return TRUE;
     }
 
@@ -158,15 +165,28 @@ static INT_PTR CALLBACK SettingsDlgProc(HWND hDlg, UINT msg, WPARAM wParam, LPAR
         case IDC_DEFAULTS_BTN:
             ctx->temp = Settings::Defaults();
             ApplySettingsToControls(hDlg, ctx->temp);
+#ifdef FIREPLACE_WALLPAPER
+            SetDlgItemTextW(hDlg, IDC_MUSIC_VOL_VALUE, L"Off");
+            SetDlgItemTextW(hDlg, IDC_FIRE_VOL_VALUE, L"Off");
+#endif
             return TRUE;
 
         case IDOK:
         {
-            ctx->temp.musicVolume = static_cast<int>(SendDlgItemMessageW(hDlg, IDC_MUSIC_VOL_SLIDER, TBM_GETPOS, 0, 0));
-            ctx->temp.fireVolume  = static_cast<int>(SendDlgItemMessageW(hDlg, IDC_FIRE_VOL_SLIDER, TBM_GETPOS, 0, 0));
-            ctx->temp.quality     = static_cast<QualityMode>(SendDlgItemMessageW(hDlg, IDC_QUALITY_COMBO, CB_GETCURSEL, 0, 0));
-            ctx->temp.intensity   = static_cast<FireIntensity>(SendDlgItemMessageW(hDlg, IDC_INTENSITY_COMBO, CB_GETCURSEL, 0, 0));
-            ctx->temp.otherMonitors = static_cast<OtherMonitorsMode>(SendDlgItemMessageW(hDlg, IDC_MONITORS_COMBO, CB_GETCURSEL, 0, 0));
+            int mv = static_cast<int>(SendDlgItemMessageW(hDlg, IDC_MUSIC_VOL_SLIDER, TBM_GETPOS, 0, 0));
+            int fv = static_cast<int>(SendDlgItemMessageW(hDlg, IDC_FIRE_VOL_SLIDER, TBM_GETPOS, 0, 0));
+            ctx->temp.musicVolume = (mv < 0) ? 0 : (mv > 100 ? 100 : mv);
+            ctx->temp.fireVolume  = (fv < 0) ? 0 : (fv > 100 ? 100 : fv);
+
+            LRESULT qSel = SendDlgItemMessageW(hDlg, IDC_QUALITY_COMBO, CB_GETCURSEL, 0, 0);
+            ctx->temp.quality = (qSel >= 0 && qSel <= 3) ? static_cast<QualityMode>(qSel) : QualityMode::Auto;
+
+            LRESULT iSel = SendDlgItemMessageW(hDlg, IDC_INTENSITY_COMBO, CB_GETCURSEL, 0, 0);
+            ctx->temp.intensity = (iSel >= 0 && iSel <= 2) ? static_cast<FireIntensity>(iSel) : FireIntensity::Calm;
+
+            LRESULT mSel = SendDlgItemMessageW(hDlg, IDC_MONITORS_COMBO, CB_GETCURSEL, 0, 0);
+            ctx->temp.otherMonitors = (mSel >= 0 && mSel <= 1) ? static_cast<OtherMonitorsMode>(mSel) : OtherMonitorsMode::Glow;
+
             ctx->temp.decorEnabled = IsDlgButtonChecked(hDlg, IDC_DECOR_CHECK) == BST_CHECKED;
             ctx->temp.clockEnabled = IsDlgButtonChecked(hDlg, IDC_CLOCK_CHECK) == BST_CHECKED;
             EndDialog(hDlg, IDOK);

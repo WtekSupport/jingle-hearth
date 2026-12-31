@@ -66,22 +66,25 @@ void CSInject(uint3 id : SV_DispatchThreadID)
 
     // Ember bed glow at bottom
     float bedMask = smoothstep(0.18, 0.02, p.y) * smoothstep(0.68, 0.18, abs(p.x)) * smoothstep(0.38, 0.05, abs(p.z));
-    float logMask = smoothstep(0.11, -0.02, minD) * smoothstep(0.62, 0.05, p.y);
+    float logHeightCut = lerp(0.30, 0.68, saturate(gFireIntensity / 1.4));
+    float logMask = smoothstep(0.11, -0.02, minD) * smoothstep(logHeightCut, 0.05, p.y);
 
     float burnZone = max(logMask * smoothstep(0.28, 0.72, n1 * 0.7 + n2 * 0.3),
                          bedMask * 0.65 * smoothstep(0.32, 0.78, n1));
 
-    // Gentle low-frequency flame height variation
+    // Distinct energy range across Smoldering embers / Medium / Large
     float intensity = gFireIntensity * pulse;
+    float maxFuel = lerp(0.42, 2.6, saturate(gFireIntensity / 1.5));
+    float maxTemp = lerp(0.68, 2.9, saturate(gFireIntensity / 1.5));
 
     if (burnZone > 0.01)
     {
         float addFuel = burnZone * intensity * gDt * 4.2;
         float addTemp = burnZone * intensity * gDt * 5.6;
-        fuel = min(fuel + addFuel, 2.0);
-        temp = min(temp + addTemp, 2.4);
-        vel.y += burnZone * intensity * gDt * 1.85;
-        vel.xz += (CurlNoise3D(p * 2.8 + float3(0, -gSimTime * 0.8, 0)).xz) * burnZone * gDt * 1.2;
+        fuel = min(fuel + addFuel, maxFuel);
+        temp = min(temp + addTemp, maxTemp);
+        vel.y += burnZone * intensity * gDt * 2.15;
+        vel.xz += (CurlNoise3D(p * 2.8 + float3(0, -gSimTime * 0.8, 0)).xz) * burnZone * gDt * (0.4 + 0.8 * saturate(gFireIntensity));
     }
 
     // Crackle / log settle heat burst
@@ -166,7 +169,8 @@ void CSAdvectVel(uint3 id : SV_DispatchThreadID)
     float  smoke  = tSmokeIn.Load(int4(c, 0));
 
     // Buoyancy pushes hot flame upward; smoke drags slightly
-    float buoy = temp * 2.65 - smoke * 0.22;
+    float buoyScale = lerp(0.55, 1.35, saturate(gFireIntensity / 1.5));
+    float buoy = temp * (2.65 * buoyScale) - smoke * 0.22;
     advVel.y += buoy * gDt;
 
     // Subtle horizontal air draft / swirl so flame tips dance organically
@@ -215,11 +219,15 @@ void CSAdvectScalars(uint3 id : SV_DispatchThreadID)
     fuel  = max(0.0, fuel  * exp(-0.85 * gDt));
     smoke = max(0.0, smoke * exp(-1.15 * gDt));
 
-    // Fade gently near top/sides to avoid clipping box edges
+    // Fade gently near top/sides and enforce clear flame height ceiling per mode:
+    // Smoldering embers (~36%), Medium (~64%), Large (~96%)
+    float maxFlameY = (gFireIntensity < 0.35) ? 0.36 : ((gFireIntensity < 1.10) ? 0.64 : 0.96);
+    float heightFade = smoothstep(maxFlameY, maxFlameY * 0.58, uvw.y);
     float edgeFade = smoothstep(0.0, 0.06, uvw.x) * smoothstep(1.0, 0.94, uvw.x)
                    * smoothstep(1.0, 0.86, uvw.y)
                    * smoothstep(0.0, 0.08, uvw.z) * smoothstep(1.0, 0.92, uvw.z);
-    temp  *= edgeFade;
+    temp  *= edgeFade * heightFade;
+    fuel  *= heightFade;
     smoke *= edgeFade;
 
     uTempOut[c]  = temp;
@@ -325,9 +333,10 @@ void CSSparks(uint3 id : SV_DispatchThreadID)
         }
         else
         {
-            sp.pos = float3((h.x - 0.5) * 0.85, lerp(0.08, 0.36, h.y), (h.z - 0.5) * 0.30);
-            sp.vel = float3((h.x - 0.5) * 0.28, lerp(0.28, 0.82, h.y) * gFireIntensity, (h.z - 0.5) * 0.16);
-            sp.heat = lerp(0.70, 1.45, h.y);
+            float sparkSpeed = lerp(0.28, 1.25, saturate(gFireIntensity / 1.5));
+            sp.pos = float3((h.x - 0.5) * 0.85, lerp(0.06, lerp(0.20, 0.40, saturate(gFireIntensity)), h.y), (h.z - 0.5) * 0.30);
+            sp.vel = float3((h.x - 0.5) * 0.28, lerp(0.22, 0.82, h.y) * sparkSpeed, (h.z - 0.5) * 0.16);
+            sp.heat = lerp(0.55, 1.45, h.y) * lerp(0.65, 1.15, saturate(gFireIntensity / 1.5));
             sp.size = lerp(0.0025, 0.0062, h.x);
         }
     }

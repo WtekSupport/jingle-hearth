@@ -74,9 +74,10 @@ float4 PSFireRaymarch(VSOut input) : SV_Target0
 
         if (temp > 0.04 || smoke > 0.05)
         {
-            // Emission from flame temperature (rich, lush fireplace plasma)
-            float fireDens = smoothstep(0.06, 0.46, temp) * 1.95;
-            float3 fireCol = FireBlackbody(temp * 1.15, fuel);
+            // Emission from flame temperature (deep ember licks when smoldering, blazing core when large)
+            float tempGain = lerp(0.82, 1.32, saturate(gFireIntensityF / 1.5));
+            float fireDens = smoothstep(0.08, 0.50, temp) * lerp(1.15, 2.25, saturate(gFireIntensityF / 1.5));
+            float3 fireCol = FireBlackbody(temp * tempGain, fuel);
             float emitAmt = fireDens * stepLen * 4.25;
 
             accumCol += transmittance * fireCol * emitAmt;

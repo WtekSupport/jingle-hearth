@@ -84,13 +84,27 @@ namespace
         o[2] = a[0]*b[1] - a[1]*b[0];
     }
 
-    float BaseIntensity(FireIntensity fi)
+    struct FireModeParams
+    {
+        float intensity;
+        float dissipation;
+        float vorticityEps;
+        float lightIntensity;
+        float lightColor[3];
+        float bloomStrength;
+        float heatHazeStrength;
+    };
+
+    FireModeParams GetFireModeParams(FireIntensity fi)
     {
         switch (fi)
         {
-        case FireIntensity::Smoldering: return 0.68f;
-        case FireIntensity::Bright:     return 1.32f;
-        default:                        return 1.00f;
+        case FireIntensity::Smoldering: // Smoldering embers: glowing coals, tiny low licks
+            return { 0.22f, 3.20f, 0.55f, 1.35f, { 1.0f, 0.26f, 0.04f }, 0.36f, 0.20f };
+        case FireIntensity::Bright:     // Large: tall roaring blaze filling the firebox
+            return { 1.65f, 0.62f, 2.35f, 3.65f, { 1.0f, 0.58f, 0.20f }, 0.68f, 1.20f };
+        default:                        // Medium: cozy mid-height fire
+            return { 0.55f, 1.95f, 1.25f, 2.15f, { 1.0f, 0.43f, 0.11f }, 0.44f, 0.55f };
         }
     }
 }
@@ -514,13 +528,15 @@ void FireplaceRenderer::DispatchFluidSim(float dt, float burstStrength)
     float clampedDt = std::min(dt, 0.033f);
     m_simTime += clampedDt;
 
+    const FireModeParams fp = GetFireModeParams(m_settings.intensity);
+
     SimParamsCB cb{};
     cb.gridSize[0] = m_gx;
     cb.gridSize[1] = m_gy;
     cb.gridSize[2] = m_gz;
     cb.dt = clampedDt;
     cb.simTime = m_simTime;
-    cb.fireIntensity = BaseIntensity(m_settings.intensity);
+    cb.fireIntensity = fp.intensity;
     cb.burstStrength = burstStrength;
     cb.logSettle = m_settleProgress;
     cb.burstPos[0] = m_burstPos[0];
@@ -529,8 +545,8 @@ void FireplaceRenderer::DispatchFluidSim(float dt, float burstStrength)
     cb.sparkCount = m_sparkCount;
     std::memcpy(cb.volMin, kVolMin, sizeof(kVolMin));
     std::memcpy(cb.volMax, kVolMax, sizeof(kVolMax));
-    cb.vorticityEps = 1.65f;
-    cb.dissipation = (m_settings.intensity == FireIntensity::Bright) ? 0.88f : 1.02f;
+    cb.vorticityEps = fp.vorticityEps;
+    cb.dissipation = fp.dissipation;
 
     D3D11_MAPPED_SUBRESOURCE mapped{};
     if (SUCCEEDED(m_ctx->Map(m_cbSim.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
@@ -673,13 +689,13 @@ void FireplaceRenderer::RenderFrame(float dt, float crackleBurstStrength, float&
     // 1. Run GPU fluid fire + spark simulation
     DispatchFluidSim(dt, m_burstStrength);
 
-    // 2. Compute smooth coherent firelight linked to intensity
-    float baseI = BaseIntensity(m_settings.intensity);
+    // 2. Compute smooth coherent firelight linked to fire mode
+    const FireModeParams fp = GetFireModeParams(m_settings.intensity);
     float flicker = 0.88f + 0.07f * std::sin(m_totalTime * 3.1f)
                   + 0.05f * std::sin(m_totalTime * 7.4f + 1.2f)
                   + 0.03f * std::sin(m_totalTime * 13.3f)
                   + m_burstStrength * 0.14f;
-    outLiveFireIntensity = baseI * flicker;
+    outLiveFireIntensity = fp.intensity * flicker;
 
     float aspect = static_cast<float>(m_width) / static_cast<float>(m_height);
     UpdateCamera(m_totalTime, aspect);
@@ -709,19 +725,19 @@ void FireplaceRenderer::RenderFrame(float dt, float crackleBurstStrength, float&
     fcb.clockSecAngle = secAngle;
     fcb.fovScale = m_fovScale;
     fcb.lightPos[0] = std::sin(m_totalTime * 1.9f) * 0.14f;
-    fcb.lightPos[1] = 0.42f + std::cos(m_totalTime * 2.7f) * 0.05f;
+    fcb.lightPos[1] = (m_settings.intensity == FireIntensity::Smoldering ? 0.24f : 0.42f) + std::cos(m_totalTime * 2.7f) * 0.05f;
     fcb.lightPos[2] = 0.18f + std::sin(m_totalTime * 1.3f) * 0.04f;
-    fcb.lightIntensity = 2.65f * outLiveFireIntensity;
-    fcb.lightColor[0] = 1.0f;
-    fcb.lightColor[1] = 0.47f + 0.04f * std::sin(m_totalTime * 2.3f);
-    fcb.lightColor[2] = 0.14f;
+    fcb.lightIntensity = fp.lightIntensity * flicker;
+    fcb.lightColor[0] = fp.lightColor[0];
+    fcb.lightColor[1] = fp.lightColor[1] + 0.04f * std::sin(m_totalTime * 2.3f);
+    fcb.lightColor[2] = fp.lightColor[2];
     fcb.logSettleF = m_settleProgress;
     std::memcpy(fcb.volMinF, kVolMin, sizeof(kVolMin));
     std::memcpy(fcb.volMaxF, kVolMax, sizeof(kVolMax));
-    fcb.fireIntensityF = baseI;
+    fcb.fireIntensityF = fp.intensity;
     fcb.raySteps = m_raySteps;
-    fcb.bloomStrength = 0.50f;
-    fcb.heatHazeStrength = 0.85f;
+    fcb.bloomStrength = fp.bloomStrength;
+    fcb.heatHazeStrength = fp.heatHazeStrength;
     fcb.renderScale = m_renderScale;
 
     D3D11_MAPPED_SUBRESOURCE mapped{};

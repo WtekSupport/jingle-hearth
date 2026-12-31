@@ -14,7 +14,7 @@ Warm up your winter evenings right on your desktop. **Jingle Hearth** is a tiny,
 ## Quick Install (2 Steps)
 
 1. Download **`Fireplace.scr`** from the [**Latest Release**](https://github.com/WtekSupport/jingle-hearth/releases/latest).
-2. Right-click **`Fireplace.scr`** → **Install**. Windows Screen Saver Settings opens with **«Камин»** selected — click **Settings…** to tweak volume, quality, fire intensity, decor, and optional mantel clock.
+2. Right-click **`Fireplace.scr`** → **Install**. Windows Screen Saver Settings opens with **Fireplace** selected — click **Settings…** to tweak volume, quality, fire intensity, decor, and optional mantel clock.
 
 > **Heads-up about Windows SmartScreen / unsigned binaries**  
 > `Fireplace.scr` is **not code-signed**, so Windows SmartScreen or your antivirus may show an *"Unknown publisher"* warning when you first download or install it. That is expected for an independent open-source release. You can always inspect the source code and build it yourself with `build.bat` or CMake.

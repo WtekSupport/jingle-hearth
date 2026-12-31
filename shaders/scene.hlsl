@@ -951,10 +951,11 @@ SceneOut PSScene(VSOut input)
         albedo = lerp(rawWood, float3(0.016, 0.014, 0.014), charMask);
         albedo = lerp(albedo, float3(0.16, 0.15, 0.14), ashMask);
 
-        float crack = smoothstep(0.66, 0.90, Fbm3D(p * 24.0 + float3(0.0, gTime * 0.02, 0.0)));
+        float crack = smoothstep(0.60, 0.88, Fbm3D(p * 24.0 + float3(0.0, gTime * 0.02, 0.0)));
         float emberPulse = 0.72 + 0.28 * sin(gTime * 0.85 + p.x * 7.2 + p.z * 5.1);
-        float glow = crack * charMask * emberPulse * gFireIntensityF;
-        emissive = lerp(float3(1.1, 0.16, 0.02), float3(2.8, 0.95, 0.18), glow) * glow * 2.1;
+        float emberBoost = (gFireIntensityF < 0.45) ? 1.25 : lerp(0.95, 1.18, saturate(gFireIntensityF / 1.5));
+        float glow = crack * charMask * emberPulse * emberBoost;
+        emissive = lerp(float3(1.15, 0.14, 0.015), float3(2.8, 0.90, 0.16), glow) * glow * 2.15;
         rough = 0.92;
     }
     else if (mat == MAT_EMBERBED)
@@ -964,10 +965,11 @@ SceneOut PSScene(VSOut input)
         float distC  = length(p.xz * float2(0.85, 1.35));
         float mask   = smoothstep(0.82, 0.12, distC);
         float pulse  = 0.55 + 0.45 * sin(gTime * 0.68 + eNoise * 9.0 + p.x * 4.5);
-        float glow   = mask * smoothstep(0.28, 0.80, eNoise * 0.65 + eFine * 0.35) * pulse * gFireIntensityF;
+        float emberBoost = (gFireIntensityF < 0.45) ? 1.35 : lerp(1.0, 1.22, saturate(gFireIntensityF / 1.5));
+        float glow   = mask * smoothstep(0.24, 0.78, eNoise * 0.65 + eFine * 0.35) * pulse * emberBoost;
 
         albedo = lerp(float3(0.028, 0.024, 0.024), float3(0.16, 0.14, 0.13), smoothstep(0.55, 0.90, eFine));
-        emissive = lerp(float3(0.95, 0.10, 0.01), float3(3.2, 1.18, 0.22), saturate(glow * 1.25)) * glow * 2.6;
+        emissive = lerp(float3(1.05, 0.10, 0.01), float3(3.2, 1.05, 0.18), saturate(glow * 1.15)) * glow * 2.8;
         rough = 0.96;
     }
     else if (mat == MAT_MANTEL)
