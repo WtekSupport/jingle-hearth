@@ -45,6 +45,10 @@ cbuffer FrameParams : register(b1)
     float  gHeatHazeStrength;
     float  gRenderScale;
     float  gPad0;
+    float4 gStarPos;
+    float4 gBunnyPos;
+    float4 gClockPos;
+    float4 gCandlePos[6];
 };
 
 struct Spark

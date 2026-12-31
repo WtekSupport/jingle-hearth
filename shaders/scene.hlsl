@@ -306,69 +306,55 @@ float2 MapScene(float3 p, out int outMat)
             }
         }
 
-        // Six wax candles with melted wax drips (two conservative bounds: mantel sides + hearth)
-        float cMantelBound = sdBox(float3(abs(p.x) - 1.23, p.y - 1.62, p.z - 0.31), float3(0.24, 0.28, 0.16));
-        float cHearthBound = sdBox(float3(abs(p.x) - 1.04, p.y - 0.15, p.z - 0.49), float3(0.22, 0.22, 0.14));
-        float cAnyBound = min(cMantelBound, cHearthBound);
-        if (cAnyBound < d)
+        // Six wax candles with melted wax drips (individually movable!)
         {
-            if (cAnyBound > 0.025)
-            {
-                d = min(d, cAnyBound);
-            }
-            else
-            {
-                static const float3 kCandlePos[6] = {
-                    float3(-1.32, 1.42, 0.28),
-                    float3(-1.14, 1.42, 0.34),
-                    float3( 1.14, 1.42, 0.34),
-                    float3( 1.32, 1.42, 0.28),
-                    float3(-0.96, 0.00, 0.48), // left hearth candle right next to antique clock
-                    float3( 1.12, 0.00, 0.50),
-                };
-                static const float kCandleH[6] = { 0.145, 0.095, 0.115, 0.155, 0.105, 0.080 };
-                static const float kCandleR[6] = { 0.032, 0.028, 0.030, 0.032, 0.040, 0.036 };
+            static const float kCandleH[6] = { 0.145, 0.095, 0.115, 0.155, 0.105, 0.080 };
+            static const float kCandleR[6] = { 0.032, 0.028, 0.030, 0.032, 0.040, 0.036 };
 
-                [loop]
-                for (int cIdx = 0; cIdx < 6; ++cIdx)
+            [loop]
+            for (int cIdx = 0; cIdx < 6; ++cIdx)
+            {
+                float ch = kCandleH[cIdx];
+                float cr = kCandleR[cIdx];
+                float3 cp = p - (gCandlePos[cIdx].xyz + float3(0, ch, 0));
+                float cDist = length(cp) - (ch + 0.095);
+                if (cDist > d) continue;
+                if (cDist > 0.025)
                 {
-                    float ch = kCandleH[cIdx];
-                    float cr = kCandleR[cIdx];
-                    float3 cp = p - (kCandlePos[cIdx] + float3(0, ch, 0));
-                    float cDist = length(cp) - (ch + 0.10);
-                    if (cDist > d) continue;
-
-                    float dBase = sdCylinderY(cp - float3(0, -ch + 0.01, 0), 0.012, cr * 1.7);
-                    float dWax  = sdCylinderY(cp, ch, cr);
-
-                    if (dWax < 0.022 && cp.y > -ch * 0.4 && cp.y < ch + 0.01)
-                    {
-                        float ang = atan2(cp.z, cp.x);
-                        float dripWave = pow(max(0.0, sin(ang * 4.0 + cIdx * 1.7) * 0.5 + 0.5), 3.0)
-                                       + pow(max(0.0, cos(ang * 7.0 - cIdx * 2.3) * 0.5 + 0.5), 5.0) * 0.85;
-                        float dripLen = ch * (0.28 + 0.65 * dripWave);
-                        float topDist = ch - cp.y;
-                        float dripMask = smoothstep(dripLen + 0.018, dripLen - 0.008, topDist) * smoothstep(-0.01, 0.012, topDist);
-                        float blob = exp(-pow((topDist - dripLen) * 55.0, 2.0)) * step(0.18, dripWave);
-                        float rim = smoothstep(ch - 0.015, ch + 0.004, cp.y) * (0.5 + 0.5 * sin(ang * 5.0 + cIdx));
-                        dWax -= (dripMask * 0.0042 + blob * 0.0038 + rim * 0.0022);
-                    }
-
-                    if (dBase < d) { d = dBase; outMat = MAT_BRASS; }
-                    if (dWax < d)  { d = dWax;  outMat = MAT_CANDLE; }
-
-                    float flk = sin(gTime * (6.5 + cIdx * 0.7) + cIdx * 3.2) * 0.006
-                              + sin(gTime * (12.1 + cIdx * 1.1) + cIdx) * 0.003;
-                    float3 fp = cp - float3(flk, ch + 0.042, 0);
-                    fp.xz *= 1.85;
-                    float dFlame = length(fp) - 0.022;
-                    if (dFlame < d) { d = dFlame; outMat = MAT_FLAME_C; }
+                    d = min(d, cDist);
+                    continue;
                 }
+
+                float dBase = sdCylinderY(cp - float3(0, -ch + 0.01, 0), 0.012, cr * 1.7);
+                float dWax  = sdCylinderY(cp, ch, cr);
+
+                if (dWax < 0.022 && cp.y > -ch * 0.4 && cp.y < ch + 0.01)
+                {
+                    float ang = atan2(cp.z, cp.x);
+                    float dripWave = pow(max(0.0, sin(ang * 4.0 + cIdx * 1.7) * 0.5 + 0.5), 3.0)
+                                   + pow(max(0.0, cos(ang * 7.0 - cIdx * 2.3) * 0.5 + 0.5), 5.0) * 0.85;
+                    float dripLen = ch * (0.28 + 0.65 * dripWave);
+                    float topDist = ch - cp.y;
+                    float dripMask = smoothstep(dripLen + 0.018, dripLen - 0.008, topDist) * smoothstep(-0.01, 0.012, topDist);
+                    float blob = exp(-pow((topDist - dripLen) * 55.0, 2.0)) * step(0.18, dripWave);
+                    float rim = smoothstep(ch - 0.015, ch + 0.004, cp.y) * (0.5 + 0.5 * sin(ang * 5.0 + cIdx));
+                    dWax -= (dripMask * 0.0042 + blob * 0.0038 + rim * 0.0022);
+                }
+
+                if (dBase < d) { d = dBase; outMat = MAT_BRASS; }
+                if (dWax < d)  { d = dWax;  outMat = MAT_CANDLE; }
+
+                float flk = sin(gTime * (6.5 + cIdx * 0.7) + cIdx * 3.2) * 0.006
+                          + sin(gTime * (12.1 + cIdx * 1.1) + cIdx) * 0.003;
+                float3 fp = cp - float3(flk, ch + 0.042, 0);
+                fp.xz *= 1.85;
+                float dFlame = length(fp) - 0.022;
+                if (dFlame < d) { d = dFlame; outMat = MAT_FLAME_C; }
             }
         }
 
-        // Plush white bunny sitting on the left side of the mantelpiece (conservative bound)
-        float bunnyBound = sdBox(p - float3(-0.76, 1.62, 0.38), float3(0.20, 0.24, 0.18));
+        // Plush white bunny (movable!)
+        float bunnyBound = sdBox(p - (gBunnyPos.xyz + float3(0.0, 0.192, 0.0)), float3(0.20, 0.24, 0.18));
         if (bunnyBound < d)
         {
             if (bunnyBound > 0.025)
@@ -377,7 +363,7 @@ float2 MapScene(float3 p, out int outMat)
             }
             else
             {
-                float3 bp = p - float3(-0.76, 1.428, 0.38);
+                float3 bp = p - gBunnyPos.xyz;
                 float ba = -0.34;
                 float cb = cos(ba), sb = sin(ba);
                 bp.xz = float2(cb * bp.x - sb * bp.z, sb * bp.x + cb * bp.z);
@@ -415,8 +401,8 @@ float2 MapScene(float3 p, out int outMat)
             }
         }
 
-        // Faceted glass Christmas star standing on its two bottom rays (conservative bound)
-        float starBound = sdBox(p - float3(-0.56, 1.60, 0.35), float3(0.24, 0.23, 0.12));
+        // Faceted glass Christmas star standing on its two bottom rays (movable!)
+        float starBound = sdBox(p - (gStarPos.xyz + float3(0.0, 0.18, 0.0)), float3(0.24, 0.23, 0.12));
         if (starBound < d)
         {
             if (starBound > 0.025)
@@ -425,7 +411,7 @@ float2 MapScene(float3 p, out int outMat)
             }
             else
             {
-                float3 stp = p - float3(-0.56, 1.582, 0.35);
+                float3 stp = p - (gStarPos.xyz + float3(0.0, 0.162, 0.0));
                 float sa = -0.18;
                 float cs = cos(sa), sn = sin(sa);
                 stp.xz = float2(cs * stp.x - sn * stp.z, sn * stp.x + cs * stp.z);
@@ -514,8 +500,8 @@ float2 MapScene(float3 p, out int outMat)
         }
     }
 
-    // 9. Ornate antique gold baroque clock on the LEFT hearth floor (conservative bound!)
-    float clockBound = sdBox(p - float3(-1.30, 0.28, 0.45), float3(0.32, 0.32, 0.20));
+    // 9. Ornate antique gold baroque clock (movable!)
+    float clockBound = sdBox(p - (gClockPos.xyz + float3(0.0, 0.28, 0.0)), float3(0.32, 0.32, 0.20));
     if (clockBound < d)
     {
         if (clockBound > 0.025)
@@ -524,7 +510,7 @@ float2 MapScene(float3 p, out int outMat)
         }
         else
         {
-            float3 cp = p - float3(-1.30, 0.255, 0.45);
+            float3 cp = p - (gClockPos.xyz + float3(0.0, 0.255, 0.0));
             float ca = -0.30, sa = sin(ca), c2 = cos(ca);
             cp.xz = float2(c2 * cp.x - sa * cp.z, sa * cp.x + c2 * cp.z);
 
@@ -1060,10 +1046,18 @@ SceneOut PSScene(VSOut input)
     else if (mat == MAT_CANDLE)
     {
         albedo = float3(0.68, 0.60, 0.48);
-        // Subsurface scattering near the top of BOTH mantel & hearth candles!
-        float sssTop = (p.y > 1.0)
-            ? smoothstep(1.56, 1.82, p.y)
-            : smoothstep(0.04, 0.22, p.y);
+        // Subsurface scattering near the top of the closest candle (works on any shelf!)
+        static const float kCH[6] = { 0.145, 0.095, 0.115, 0.155, 0.105, 0.080 };
+        float bestD2 = 1e9;
+        float topY = p.y;
+        [loop]
+        for (int ci = 0; ci < 6; ++ci)
+        {
+            float3 cCtr = gCandlePos[ci].xyz + float3(0.0, kCH[ci], 0.0);
+            float d2 = dot(p - cCtr, p - cCtr);
+            if (d2 < bestD2) { bestD2 = d2; topY = gCandlePos[ci].y + kCH[ci] * 2.0; }
+        }
+        float sssTop = smoothstep(topY - 0.15, topY, p.y);
         emissive = float3(0.75, 0.34, 0.09) * sssTop * 0.52;
         rough = 0.44;
     }
@@ -1082,9 +1076,10 @@ SceneOut PSScene(VSOut input)
     else if (mat == MAT_CLOCK)
     {
         float2 dxy;
-        if (p.y < 1.0)
+        float3 baroqueCenter = gClockPos.xyz + float3(0.0, 0.255, 0.0);
+        if (length(p - baroqueCenter) < 0.26)
         {
-            float3 cp = p - float3(-1.30, 0.255, 0.45);
+            float3 cp = p - baroqueCenter;
             float ca = -0.30, sa = sin(ca), c2 = cos(ca);
             cp.xz = float2(c2 * cp.x - sa * cp.z, sa * cp.x + c2 * cp.z);
             dxy = cp.xy;
@@ -1213,18 +1208,12 @@ SceneOut PSScene(VSOut input)
     float3 candleLight = float3(0, 0, 0);
     if (gDecorEnabled > 0.5)
     {
-        static const float3 kCLPos[6] = {
-            float3(-1.32, 1.75, 0.28),
-            float3(-1.14, 1.65, 0.34),
-            float3( 1.14, 1.69, 0.34),
-            float3( 1.32, 1.77, 0.28),
-            float3(-0.96, 0.25, 0.48),
-            float3( 1.12, 0.20, 0.50),
-        };
+        static const float kCLH[6] = { 0.145, 0.095, 0.115, 0.155, 0.105, 0.080 };
         [loop]
         for (int cIdx = 0; cIdx < 6; ++cIdx)
         {
-            float3 cv = kCLPos[cIdx] - p;
+            float3 clPos = gCandlePos[cIdx].xyz + float3(0.0, kCLH[cIdx] * 2.0 + 0.042, 0.0);
+            float3 cv = clPos - p;
             float cd = length(cv);
             if (cd < 1.30)
             {

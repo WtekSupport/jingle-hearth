@@ -80,6 +80,29 @@ namespace
         return a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
     }
 
+    void SetIconsHiddenFlag(bool hidden)
+    {
+        HKEY hKey = nullptr;
+        if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Fireplace", 0, nullptr, 0, KEY_WRITE, nullptr, &hKey, nullptr) == ERROR_SUCCESS)
+        {
+            DWORD v = hidden ? 1u : 0u;
+            RegSetValueExW(hKey, L"IconsHiddenByApp", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&v), sizeof(v));
+            RegCloseKey(hKey);
+        }
+    }
+
+    bool GetIconsHiddenFlag()
+    {
+        HKEY hKey = nullptr;
+        if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Fireplace", 0, KEY_READ, &hKey) != ERROR_SUCCESS)
+            return false;
+        DWORD v = 0, sz = sizeof(v), type = 0;
+        bool res = (RegQueryValueExW(hKey, L"IconsHiddenByApp", nullptr, &type, reinterpret_cast<BYTE*>(&v), &sz) == ERROR_SUCCESS &&
+                    type == REG_DWORD && v != 0);
+        RegCloseKey(hKey);
+        return res;
+    }
+
     std::wstring GetLayoutFilePath()
     {
         wchar_t appData[MAX_PATH]{};
@@ -208,6 +231,7 @@ bool SnowGlobeIcons::Initialize(HINSTANCE hInst, const RECT& primaryMonitorRect,
     {
         HideOriginalIcons();
         EnumerateDesktopItems();
+        InitSceneProps();
         if (m_groupedInBoxes)
             BuildGiftBoxes();
         else
@@ -309,26 +333,82 @@ HWND SnowGlobeIcons::FindDesktopTopWindow() const
     return GetAncestor(lv, GA_ROOT);
 }
 
+void SnowGlobeIcons::StartIconWatchdog(HWND listView)
+{
+    StopIconWatchdog();
+    if (!listView) return;
+
+    DWORD pid = GetCurrentProcessId();
+    wchar_t eventName[128]{};
+    swprintf_s(eventName, L"Local\\FireplaceIconWatchdog_%lu_%llu",
+        static_cast<unsigned long>(pid), static_cast<unsigned long long>(GetTickCount64()));
+
+    m_watchdogStopEvent = CreateEventW(nullptr, TRUE, FALSE, eventName);
+    if (!m_watchdogStopEvent) return;
+
+    wchar_t exePath[MAX_PATH]{};
+    if (GetModuleFileNameW(nullptr, exePath, MAX_PATH) == 0)
+        return;
+
+    wchar_t cmdLine[MAX_PATH + 256]{};
+    swprintf_s(cmdLine, L"\"%ls\" --watch-icons %lu %llx %ls",
+        exePath,
+        static_cast<unsigned long>(pid),
+        static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(listView)),
+        eventName);
+
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    if (CreateProcessW(exePath, cmdLine, nullptr, nullptr, FALSE,
+        CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS, nullptr, nullptr, &si, &pi))
+    {
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+}
+
+void SnowGlobeIcons::StopIconWatchdog()
+{
+    if (m_watchdogStopEvent)
+    {
+        SetEvent(m_watchdogStopEvent);
+        CloseHandle(m_watchdogStopEvent);
+        m_watchdogStopEvent = nullptr;
+    }
+}
+
 void SnowGlobeIcons::HideOriginalIcons()
 {
     m_desktopListView = FindDesktopListView();
     m_desktopTopHwnd = FindDesktopTopWindow();
     if (m_desktopListView && !m_hidOriginal)
     {
-        m_wasListViewVisible = IsWindowVisible(m_desktopListView) != FALSE;
-        ShowWindow(m_desktopListView, SW_HIDE);
+        bool prevHiddenByUs = GetIconsHiddenFlag();
+        m_wasListViewVisible = prevHiddenByUs || (IsWindowVisible(m_desktopListView) != FALSE);
+        if (m_wasListViewVisible)
+        {
+            SetIconsHiddenFlag(true);
+            StartIconWatchdog(m_desktopListView);
+            ShowWindow(m_desktopListView, SW_HIDE);
+        }
         m_hidOriginal = true;
     }
 }
 
 void SnowGlobeIcons::RestoreOriginalIcons()
 {
-    if (m_hidOriginal)
+    StopIconWatchdog();
+    if (m_hidOriginal || GetIconsHiddenFlag())
     {
         if (!m_desktopListView || !IsWindow(m_desktopListView))
             m_desktopListView = FindDesktopListView();
-        if (m_desktopListView && m_wasListViewVisible)
+        if (m_desktopListView && (m_wasListViewVisible || GetIconsHiddenFlag()))
+        {
             ShowWindow(m_desktopListView, SW_SHOW);
+            InvalidateRect(m_desktopListView, nullptr, TRUE);
+        }
+        SetIconsHiddenFlag(false);
         m_hidOriginal = false;
     }
 }
@@ -341,6 +421,7 @@ void SnowGlobeIcons::SetEnabled(bool enabled)
     {
         HideOriginalIcons();
         EnumerateDesktopItems();
+        InitSceneProps();
         if (m_groupedInBoxes)
             BuildGiftBoxes();
         else
@@ -407,6 +488,7 @@ void SnowGlobeIcons::ClearItems()
     m_hoverGlobe = -1;
     m_selectedGlobe = -1;
     m_hoverBox = -1;
+    m_hoverProp = -1;
     m_openBoxIndex = -1;
     m_hoverPanelItem = -1;
     m_selectedPanelItem = -1;
@@ -564,6 +646,52 @@ void SnowGlobeIcons::ClampToVisibleScreen(float& wx, float& wy, float wz, float 
     float centerYAtZ = camPos[1] + (camFwd[1] / std::min(-0.1f, camFwd[2])) * (wz - camPos[2]);
     wx = ClampF(wx, -maxHalfX, maxHalfX);
     wy = ClampF(wy, centerYAtZ - maxHalfY, centerYAtZ + maxHalfY);
+}
+
+void SnowGlobeIcons::InitSceneProps()
+{
+    m_props.clear();
+    ScenePropPositions def{};
+
+    auto addProp = [&](int id, const wchar_t* name, const float pos[3], float ctrY, float hitR, float wr, int row) {
+        SceneProp p;
+        p.id = id;
+        p.name = name;
+        p.wx = pos[0]; p.wy = pos[1]; p.wz = pos[2];
+        p.centerOffsetY = ctrY;
+        p.hitWorldRadius = hitR;
+        p.worldRadius = wr;
+        p.shelfRow = row;
+        p.resting = true;
+        m_props.push_back(std::move(p));
+    };
+
+    addProp(0, L"\u0417\u0432\u0435\u0437\u0434\u0430", def.star,  0.162f, 0.16f, 0.09f, 0); // Звезда
+    addProp(1, L"\u0417\u0430\u044F\u0446",             def.bunny, 0.165f, 0.15f, 0.09f, 0); // Заяц
+    addProp(2, L"\u0427\u0430\u0441\u044B",             def.clock, 0.240f, 0.22f, 0.14f, 1); // Часы
+
+    static const float kCandleH[6] = { 0.145f, 0.095f, 0.115f, 0.155f, 0.105f, 0.080f };
+    for (int i = 0; i < 6; ++i)
+    {
+        int row = (i < 4) ? 0 : 1;
+        addProp(3 + i, L"\u0421\u0432\u0435\u0447\u0430", def.candles[i], kCandleH[i], 0.095f, 0.045f, row); // Свеча
+    }
+}
+
+void SnowGlobeIcons::SyncPropsToRenderer()
+{
+    if (!m_renderer || m_props.size() < 9) return;
+    ScenePropPositions pos{};
+    pos.star[0]  = m_props[0].wx; pos.star[1]  = m_props[0].wy; pos.star[2]  = m_props[0].wz;
+    pos.bunny[0] = m_props[1].wx; pos.bunny[1] = m_props[1].wy; pos.bunny[2] = m_props[1].wz;
+    pos.clock[0] = m_props[2].wx; pos.clock[1] = m_props[2].wy; pos.clock[2] = m_props[2].wz;
+    for (int i = 0; i < 6; ++i)
+    {
+        pos.candles[i][0] = m_props[3 + i].wx;
+        pos.candles[i][1] = m_props[3 + i].wy;
+        pos.candles[i][2] = m_props[3 + i].wz;
+    }
+    m_renderer->SetScenePropPositions(pos);
 }
 
 void SnowGlobeIcons::BuildGiftBoxes()
@@ -779,6 +907,7 @@ void SnowGlobeIcons::LoadSavedLayout()
     struct SavedEntry { std::wstring name; float x, y, z; int row; int boxIdx; };
     std::vector<SavedEntry> savedItems;
     std::vector<SavedEntry> savedBoxes;
+    std::vector<SavedEntry> savedProps;
 
     wchar_t lineBuf[1024]{};
     while (fgetws(lineBuf, 1024, f))
@@ -797,9 +926,28 @@ void SnowGlobeIcons::LoadSavedLayout()
         {
             if (kind == L'B') savedBoxes.push_back(std::move(e));
             else if (kind == L'I') savedItems.push_back(std::move(e));
+            else if (kind == L'P') savedProps.push_back(std::move(e));
         }
     }
     fclose(f);
+
+    for (const auto& sp : savedProps)
+    {
+        int pid = sp.boxIdx;
+        if (pid >= 0 && pid < static_cast<int>(m_props.size()))
+        {
+            auto& pr = m_props[pid];
+            pr.wx = sp.x; pr.wy = sp.y; pr.wz = sp.z; pr.shelfRow = sp.row;
+            // Snap resting props cleanly onto exact shelf surface heights (fixes legacy sunken offsets)
+            float extraY = (pr.id >= 3) ? 0.002f : ((pr.id == 2) ? 0.001f : 0.0f);
+            if (pr.shelfRow == 0)      pr.wy = 1.444f + extraY;
+            else if (pr.shelfRow == 1) pr.wy = 0.025f + extraY;
+            else if (pr.shelfRow == 2 || pr.shelfRow == 3) pr.wy = kSideShelfY + extraY;
+            pr.vx = pr.vy = pr.vz = 0.0f;
+            pr.resting = true;
+            ClampToVisibleScreen(pr.wx, pr.wy, pr.wz, pr.worldRadius * 1.2f);
+        }
+    }
 
     for (auto& b : m_boxes)
     {
@@ -857,6 +1005,11 @@ void SnowGlobeIcons::SaveLayout() const
         if (!it.resting) continue;
         fwprintf(f, L"I %ls\t%.4f %.4f %.4f %d %d\n", it.name.c_str(), it.wx, it.wy, it.wz, it.shelfRow, it.boxIndex);
     }
+    for (const auto& pr : m_props)
+    {
+        if (!pr.resting) continue;
+        fwprintf(f, L"P %ls\t%.4f %.4f %.4f %d %d\n", pr.name.c_str(), pr.wx, pr.wy, pr.wz, pr.shelfRow, pr.id);
+    }
     fclose(f);
 }
 
@@ -882,6 +1035,15 @@ void SnowGlobeIcons::UpdateProjections()
         float baseX = 0.0f;
         ProjectWorldToScreen(b.wx, b.wy, b.wz, baseX, b.screenBaseY);
         b.screenRadius = std::max(22.0f, (b.worldRadius * 1.30f / (std::max(0.2f, camZ) * 0.42f)) * (0.5f * static_cast<float>(m_height)));
+    }
+
+    for (auto& pr : m_props)
+    {
+        float camZ = 3.0f;
+        ProjectWorldToScreen(pr.wx, pr.wy + pr.centerOffsetY, pr.wz, pr.screenCx, pr.screenCy, &camZ);
+        float baseX = 0.0f;
+        ProjectWorldToScreen(pr.wx, pr.wy, pr.wz, baseX, pr.screenBaseY);
+        pr.screenRadius = std::max(18.0f, (pr.hitWorldRadius / (std::max(0.2f, camZ) * 0.42f)) * (0.5f * static_cast<float>(m_height)));
     }
 }
 
@@ -974,6 +1136,7 @@ void SnowGlobeIcons::RefreshGPUOrderAndUpload()
 void SnowGlobeIcons::SyncToRenderer()
 {
     if (!m_renderer) return;
+    SyncPropsToRenderer();
     if (!m_enabled || (m_items.empty() && m_boxes.empty()))
     {
         m_renderer->ClearSnowGlobes();
@@ -1135,6 +1298,36 @@ void SnowGlobeIcons::StepPhysics(float dt)
             ClampToVisibleScreen(b.wx, b.wy, b.wz, b.worldRadius * 1.4f);
             anyMoved = true;
         }
+        else if (m_dragKind == DragKind::Prop && m_dragIndex < static_cast<int>(m_props.size()))
+        {
+            auto& pr = m_props[m_dragIndex];
+            pr.resting = false;
+            allResting = false;
+
+            float targetX = pr.wx, targetY = pr.wy;
+            if (std::abs(rd[2]) > 0.001f)
+            {
+                float t = (m_dragPlaneZ - ro[2]) / rd[2];
+                if (t > 0.2f && t < 10.0f)
+                {
+                    targetX = ro[0] + rd[0] * t;
+                    targetY = (ro[1] + rd[1] * t) - pr.centerOffsetY;
+                }
+            }
+            float desiredZ = (targetY > 1.05f) ? 0.36f : ((targetY > 0.55f && (targetX < -0.95f || targetX > 0.95f)) ? 0.34f : 0.62f);
+            m_dragPlaneZ += (desiredZ - m_dragPlaneZ) * std::min(1.0f, subDt * 12.0f);
+            ClampToVisibleScreen(targetX, targetY, m_dragPlaneZ, pr.worldRadius * 1.25f);
+
+            float kSpring = 26.0f, kDamp = 0.72f;
+            pr.vx = pr.vx * kDamp + (targetX - pr.wx) * kSpring * (1.0f - kDamp);
+            pr.vy = pr.vy * kDamp + (targetY - pr.wy) * kSpring * (1.0f - kDamp);
+            pr.vz = pr.vz * kDamp + (m_dragPlaneZ - pr.wz) * kSpring * (1.0f - kDamp);
+            pr.wx += pr.vx * subDt;
+            pr.wy += pr.vy * subDt;
+            pr.wz += pr.vz * subDt;
+            ClampToVisibleScreen(pr.wx, pr.wy, pr.wz, pr.worldRadius * 1.2f);
+            anyMoved = true;
+        }
     }
 
     // Shared gravity + 4-shelf landing helper
@@ -1234,6 +1427,81 @@ void SnowGlobeIcons::StepPhysics(float dt)
         stepBodyGravity(b.wx, b.wy, b.wz, b.vx, b.vy, b.vz, b.resting, b.shelfRow, b.worldRadius, nullptr);
     }
 
+    // 3.5 Step Movable 3D Scene Props (Star, Bunny, Clock, 6 Candles)
+    for (size_t i = 0; i < m_props.size(); ++i)
+    {
+        if (m_isDragging && m_dragKind == DragKind::Prop && static_cast<int>(i) == m_dragIndex) continue;
+        auto& pr = m_props[i];
+        if (!pr.resting)
+        {
+            allResting = false;
+            float prevY = pr.wy;
+            pr.vy += kGravity * subDt;
+            float drag = std::exp(-1.4f * subDt);
+            pr.vx *= drag; pr.vz *= drag;
+
+            if (pr.wy < kSideShelfY - 0.06f)
+            {
+                float targetZ = ClampF(pr.wz, 0.44f, 1.12f);
+                pr.vz += (targetZ - pr.wz) * 9.0f * subDt;
+                float targetX = ClampF(pr.wx, kHearthXMin + pr.worldRadius, kHearthXMax - pr.worldRadius);
+                pr.vx += (targetX - pr.wx) * 5.0f * subDt;
+            }
+
+            pr.wx += pr.vx * subDt; pr.wy += pr.vy * subDt; pr.wz += pr.vz * subDt;
+
+            auto landProp = [&](float shelfY, float xMin, float xMax, float zMin, float zMax, int rowId, float bounceCoef) {
+                pr.wy = shelfY;
+                pr.wx = ClampF(pr.wx, xMin + pr.worldRadius, xMax - pr.worldRadius);
+                pr.wz = ClampF(pr.wz, zMin, zMax);
+                pr.shelfRow = rowId;
+                ClampToVisibleScreen(pr.wx, pr.wy, pr.wz, pr.worldRadius * 1.2f);
+
+                float impact = std::abs(pr.vy);
+                if (impact > 0.24f)
+                {
+                    pr.vy = impact * bounceCoef;
+                    pr.vx *= 0.60f; pr.vz *= 0.60f;
+                }
+                else
+                {
+                    pr.vy = 0.0f; pr.vx *= 0.55f; pr.vz *= 0.55f;
+                    if (std::abs(pr.vx) < 0.03f && std::abs(pr.vz) < 0.03f) { pr.vx = pr.vz = 0.0f; pr.resting = true; }
+                }
+            };
+
+            const float extraY      = (pr.id >= 3) ? 0.002f : ((pr.id == 2) ? 0.001f : 0.0f);
+            const float propMantelY = 1.444f + extraY;
+            const float propSideY   = kSideShelfY + extraY;
+            const float propHearthY = 0.025f + extraY;
+            bool overMantel = (pr.wx >= kMantelXMin + pr.worldRadius * 0.4f && pr.wx <= kMantelXMax - pr.worldRadius * 0.4f && pr.wz >= kMantelZMin - 0.14f && pr.wz <= kMantelZMax + 0.14f);
+            bool overLeft   = (pr.wx >= kLeftXMin + pr.worldRadius * 0.4f   && pr.wx <= kLeftXMax - pr.worldRadius * 0.4f   && pr.wz >= kSideZMin - 0.16f   && pr.wz <= kSideZMax + 0.16f);
+            bool overRight  = (pr.wx >= kRightXMin + pr.worldRadius * 0.4f  && pr.wx <= kRightXMax - pr.worldRadius * 0.4f  && pr.wz >= kSideZMin - 0.16f   && pr.wz <= kSideZMax + 0.16f);
+
+            if (overMantel && prevY >= propMantelY - 0.02f && pr.wy <= propMantelY && pr.vy <= 0.0f)
+                landProp(propMantelY, kMantelXMin, kMantelXMax, kMantelZMin, kMantelZMax, 0, 0.25f);
+            else if (overLeft && prevY >= propSideY - 0.02f && pr.wy <= propSideY && pr.vy <= 0.0f)
+                landProp(propSideY, kLeftXMin, kLeftXMax, kSideZMin, kSideZMax, 2, 0.25f);
+            else if (overRight && prevY >= propSideY - 0.02f && pr.wy <= propSideY && pr.vy <= 0.0f)
+                landProp(propSideY, kRightXMin, kRightXMax, kSideZMin, kSideZMax, 3, 0.25f);
+            else if (pr.wy <= propHearthY)
+                landProp(propHearthY, kHearthXMin, kHearthXMax, 0.42f, kHearthZMax, 1, 0.22f);
+
+            ClampToVisibleScreen(pr.wx, pr.wy, pr.wz, pr.worldRadius * 1.2f);
+            anyMoved = true;
+        }
+        else if (std::abs(pr.vx) > 0.005f || std::abs(pr.vz) > 0.005f)
+        {
+            allResting = false;
+            pr.wx += pr.vx * subDt; pr.wz += pr.vz * subDt;
+            float fric = std::exp(-9.0f * subDt);
+            pr.vx *= fric; pr.vz *= fric;
+            clampShelfObj(pr.wx, pr.wy, pr.wz, pr.shelfRow, pr.worldRadius);
+            if (std::abs(pr.vx) < 0.008f && std::abs(pr.vz) < 0.008f) pr.vx = pr.vz = 0.0f;
+            anyMoved = true;
+        }
+    }
+
     // 4. Collisions between loose globes (clamped strictly inside visible screen!)
     for (size_t i = 0; i < m_items.size(); ++i)
     {
@@ -1322,6 +1590,7 @@ void SnowGlobeIcons::StepPhysics(float dt)
     if (anyMoved)
     {
         UpdateProjections();
+        SyncPropsToRenderer();
         m_gpuStatesDirty = true;
         if (allResting) m_overlayDirty = true;
     }
@@ -1490,6 +1759,11 @@ void SnowGlobeIcons::RenderHitAndTooltipOverlay()
                 float r = b.screenRadius * 1.25f;
                 g.FillEllipse(&hitBrush, b.screenCx - r, b.screenCy - r, r * 2.0f, r * 2.15f);
             }
+            for (const auto& pr : m_props)
+            {
+                float r = pr.screenRadius * 1.15f;
+                g.FillEllipse(&hitBrush, pr.screenCx - r, pr.screenCy - r, r * 2.0f, r * 2.10f);
+            }
         }
 
         Gdiplus::FontFamily fontFam(L"Segoe UI");
@@ -1618,6 +1892,12 @@ void SnowGlobeIcons::RenderHitAndTooltipOverlay()
                 labelText = b.name + L" (" + std::to_wstring(cnt) + L")";
                 cx = b.screenCx; baseY = b.screenBaseY; topY = b.screenCy - b.screenRadius; shelfRow = b.shelfRow;
             }
+            else if (m_hoverProp >= 0 && m_hoverProp < static_cast<int>(m_props.size()))
+            {
+                const auto& pr = m_props[m_hoverProp];
+                labelText = pr.name;
+                cx = pr.screenCx; baseY = pr.screenBaseY; topY = pr.screenCy - pr.screenRadius; shelfRow = pr.shelfRow;
+            }
             else
             {
                 int lIdx = (m_hoverGlobe >= 0) ? m_hoverGlobe : m_selectedGlobe;
@@ -1725,6 +2005,27 @@ int SnowGlobeIcons::HitTestBox(int x, int y) const
     return best;
 }
 
+int SnowGlobeIcons::HitTestProp(int x, int y) const
+{
+    int best = -1;
+    float bestScore = -1e9f;
+    for (int i = 0; i < static_cast<int>(m_props.size()); ++i)
+    {
+        const auto& pr = m_props[i];
+        float dx = static_cast<float>(x) - pr.screenCx;
+        float dy = static_cast<float>(y) - pr.screenCy;
+        float r = pr.screenRadius * 1.12f;
+        float dist2 = dx * dx + dy * dy;
+        if (dist2 <= r * r)
+        {
+            float normDist = std::sqrt(dist2) / std::max(1.0f, r);
+            float score = pr.wz * 0.45f - normDist * 1.15f;
+            if (score > bestScore) { bestScore = score; best = i; }
+        }
+    }
+    return best;
+}
+
 int SnowGlobeIcons::HitTestPanelItem(int x, int y, bool& outHitClose, bool& outInsidePanel) const
 {
     outHitClose = false;
@@ -1770,6 +2071,7 @@ void SnowGlobeIcons::RefreshIcons()
     if (!m_enabled) return;
     HideOriginalIcons();
     EnumerateDesktopItems();
+    InitSceneProps();
     if (m_groupedInBoxes) BuildGiftBoxes();
     else ApplyDefaultShelfLayout();
     LoadSavedLayout();
@@ -1788,6 +2090,7 @@ void SnowGlobeIcons::ResetLayout()
         DeleteFileW(path.c_str());
 
     m_openBoxIndex = -1;
+    InitSceneProps();
     if (m_groupedInBoxes)
         BuildGiftBoxes();
     else
@@ -1797,6 +2100,7 @@ void SnowGlobeIcons::ResetLayout()
         ApplyDefaultShelfLayout();
     }
     UpdateProjections();
+    SyncPropsToRenderer();
     RefreshGPUOrderAndUpload();
     m_overlayDirty = true;
     RenderHitAndTooltipOverlay();
@@ -1874,10 +2178,12 @@ LRESULT SnowGlobeIcons::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         {
             int bIdx = HitTestBox(x, y);
             int gIdx = (bIdx >= 0) ? -1 : HitTestGlobe(x, y);
-            if (bIdx != m_hoverBox || gIdx != m_hoverGlobe)
+            int prIdx = (bIdx >= 0 || gIdx >= 0) ? -1 : HitTestProp(x, y);
+            if (bIdx != m_hoverBox || gIdx != m_hoverGlobe || prIdx != m_hoverProp)
             {
                 m_hoverBox = bIdx;
                 m_hoverGlobe = gIdx;
+                m_hoverProp = prIdx;
                 m_overlayDirty = true;
                 m_gpuStatesDirty = true;
             }
@@ -1899,10 +2205,11 @@ LRESULT SnowGlobeIcons::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         m_trackingMouse = false;
         if (!m_isDragging)
         {
-            if (m_hoverBox != -1 || m_hoverGlobe != -1 || m_hoverPanelItem != -1)
+            if (m_hoverBox != -1 || m_hoverGlobe != -1 || m_hoverProp != -1 || m_hoverPanelItem != -1)
             {
                 m_hoverBox = -1;
                 m_hoverGlobe = -1;
+                m_hoverProp = -1;
                 m_hoverPanelItem = -1;
                 m_overlayDirty = true;
                 m_gpuStatesDirty = true;
@@ -1983,6 +2290,19 @@ LRESULT SnowGlobeIcons::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             m_dragStartPt.x = m_dragCurPt.x = x;
             m_dragStartPt.y = m_dragCurPt.y = y;
             m_dragPlaneZ = m_items[gIdx].wz;
+            SetCapture(hwnd);
+            return 0;
+        }
+
+        int prIdx = HitTestProp(x, y);
+        if (prIdx >= 0)
+        {
+            m_dragKind = DragKind::Prop;
+            m_dragIndex = prIdx;
+            m_isDragging = false;
+            m_dragStartPt.x = m_dragCurPt.x = x;
+            m_dragStartPt.y = m_dragCurPt.y = y;
+            m_dragPlaneZ = m_props[prIdx].wz;
             SetCapture(hwnd);
         }
         return 0;
@@ -2090,6 +2410,16 @@ LRESULT SnowGlobeIcons::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             m_gpuStatesDirty = true;
             m_overlayDirty = true;
         }
+        else if (kind == DragKind::Prop && idx >= 0 && idx < static_cast<int>(m_props.size()))
+        {
+            auto& pr = m_props[idx];
+            pr.vx = ClampF(pr.vx, -2.4f, 2.4f);
+            pr.vy = ClampF(pr.vy, -2.2f, 1.8f);
+            pr.vz = ClampF(pr.vz, -1.0f, 1.0f);
+            pr.resting = false;
+            m_needSaveAfterSettle = true;
+            m_overlayDirty = true;
+        }
         return 0;
     }
 
@@ -2106,6 +2436,11 @@ LRESULT SnowGlobeIcons::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             else if (m_dragKind == DragKind::Box && m_dragIndex < static_cast<int>(m_boxes.size()))
             {
                 m_boxes[m_dragIndex].resting = false;
+                m_needSaveAfterSettle = true;
+            }
+            else if (m_dragKind == DragKind::Prop && m_dragIndex < static_cast<int>(m_props.size()))
+            {
+                m_props[m_dragIndex].resting = false;
                 m_needSaveAfterSettle = true;
             }
         }
@@ -2160,7 +2495,7 @@ LRESULT SnowGlobeIcons::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             SetCursor(LoadCursorW(nullptr, IDC_SIZEALL));
             return TRUE;
         }
-        if (m_hoverBox >= 0 || m_hoverGlobe >= 0 || m_hoverPanelItem >= 0)
+        if (m_hoverBox >= 0 || m_hoverGlobe >= 0 || m_hoverProp >= 0 || m_hoverPanelItem >= 0)
         {
             SetCursor(LoadCursorW(nullptr, IDC_HAND));
             return TRUE;

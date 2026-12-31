@@ -3,6 +3,8 @@
 #include <vector>
 #include <string>
 #include <algorithm>
+#include <cwchar>
+#include <cstdint>
 #include "resource.h"
 #include "settings.h"
 #include "audio.h"
@@ -132,6 +134,81 @@ namespace
         RegCloseKey(hKey);
     }
 
+    HWND FindDesktopListViewForRecovery()
+    {
+        HWND progman = FindWindowW(L"Progman", nullptr);
+        if (progman)
+        {
+            HWND shellView = FindWindowExW(progman, nullptr, L"SHELLDLL_DefView", nullptr);
+            if (shellView)
+            {
+                HWND lv = FindWindowExW(shellView, nullptr, L"SysListView32", nullptr);
+                if (lv) return lv;
+            }
+        }
+        HWND found = nullptr;
+        EnumWindows([](HWND top, LPARAM lp) -> BOOL {
+            HWND shellView = FindWindowExW(top, nullptr, L"SHELLDLL_DefView", nullptr);
+            if (shellView)
+            {
+                HWND lv = FindWindowExW(shellView, nullptr, L"SysListView32", nullptr);
+                if (lv)
+                {
+                    *reinterpret_cast<HWND*>(lp) = lv;
+                    return FALSE;
+                }
+            }
+            return TRUE;
+        }, reinterpret_cast<LPARAM>(&found));
+        return found;
+    }
+
+    int RunIconWatchdog(const wchar_t* args)
+    {
+        unsigned long parentPid = 0;
+        unsigned long long hwndVal = 0;
+        wchar_t eventName[128]{};
+        if (swscanf_s(args, L"%lu %llx %127ls", &parentPid, &hwndVal, eventName, static_cast<unsigned>(_countof(eventName))) < 2)
+            return 0;
+
+        HANDLE hParent = OpenProcess(SYNCHRONIZE, FALSE, static_cast<DWORD>(parentPid));
+        if (!hParent)
+        {
+            HWND lv = reinterpret_cast<HWND>(static_cast<uintptr_t>(hwndVal));
+            if (!lv || !IsWindow(lv)) lv = FindDesktopListViewForRecovery();
+            if (lv) { ShowWindow(lv, SW_SHOW); InvalidateRect(lv, nullptr, TRUE); }
+            return 0;
+        }
+
+        HANDLE hStop = (eventName[0] != L'\0') ? OpenEventW(SYNCHRONIZE, FALSE, eventName) : nullptr;
+        HANDLE handles[2] = { hParent, hStop };
+        DWORD count = hStop ? 2u : 1u;
+        DWORD waitRes = WaitForMultipleObjects(count, handles, FALSE, INFINITE);
+
+        if (waitRes == WAIT_OBJECT_0)
+        {
+            HWND lv = reinterpret_cast<HWND>(static_cast<uintptr_t>(hwndVal));
+            if (!lv || !IsWindow(lv)) lv = FindDesktopListViewForRecovery();
+            if (lv)
+            {
+                ShowWindow(lv, SW_SHOW);
+                InvalidateRect(lv, nullptr, TRUE);
+            }
+            HKEY hKey = nullptr;
+            if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Fireplace", 0, KEY_WRITE, &hKey) == ERROR_SUCCESS)
+            {
+                DWORD zero = 0;
+                RegSetValueExW(hKey, L"IconsHiddenByApp", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&zero), sizeof(zero));
+                RegCloseKey(hKey);
+            }
+            SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, nullptr, SPIF_SENDCHANGE);
+        }
+
+        if (hStop) CloseHandle(hStop);
+        CloseHandle(hParent);
+        return 0;
+    }
+
     void InitRenderer()
     {
         if (g_app.windows.empty() || g_app.monitors.empty())
@@ -139,7 +216,7 @@ namespace
 
         g_app.renderer.Shutdown();
         const RECT& pr = g_app.monitors[0].rect;
-        g_app.renderer.Initialize(g_app.windows[0], pr.right - pr.left, pr.bottom - pr.top, g_app.settings, false);
+        g_app.renderer.Initialize(g_app.windows[0], pr.right - pr.left, pr.bottom - pr.top, g_app.settings, false, true);
         for (size_t i = 1; i < g_app.windows.size(); ++i)
         {
             const RECT& mr = g_app.monitors[i].rect;
@@ -289,11 +366,24 @@ namespace
         HWND fg = GetForegroundWindow();
         if (!fg || !IsWindowVisible(fg) || IsIconic(fg)) return false;
 
+        DWORD fgPid = 0;
+        GetWindowThreadProcessId(fg, &fgPid);
+        if (fgPid == GetCurrentProcessId())
+            return false;
+
         wchar_t cls[64]{};
         GetClassNameW(fg, cls, 64);
         if (wcscmp(cls, L"Progman") == 0 || wcscmp(cls, L"WorkerW") == 0 ||
-            wcscmp(cls, L"Shell_TrayWnd") == 0 || wcscmp(cls, L"FireplaceSnowGlobeOverlayClass") == 0)
+            wcscmp(cls, L"Shell_TrayWnd") == 0 || wcscmp(cls, L"Shell_SecondaryTrayWnd") == 0 ||
+            wcscmp(cls, L"FireplaceSnowGlobeOverlayClass") == 0)
             return false;
+
+        QUERY_USER_NOTIFICATION_STATE quns = QUNS_ACCEPTS_NOTIFICATIONS;
+        if (SUCCEEDED(SHQueryUserNotificationState(&quns)))
+        {
+            if (quns == QUNS_RUNNING_D3D_FULL_SCREEN || quns == QUNS_PRESENTATION_MODE)
+                return true;
+        }
 
         RECT wr{};
         if (!GetWindowRect(fg, &wr)) return false;
@@ -397,9 +487,17 @@ namespace
     }
 }
 
-int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int)
+int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR lpCmdLine, int)
 {
+    if (lpCmdLine)
+    {
+        const wchar_t* tag = wcsstr(lpCmdLine, L"--watch-icons ");
+        if (tag)
+            return RunIconWatchdog(tag + 14);
+    }
+
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
 
     // Ensure single instance
     HANDLE hMutex = CreateMutexW(nullptr, TRUE, L"Local\\FireplaceWallpaperMutex");
@@ -460,15 +558,15 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int)
 
         if (g_app.paused || !g_app.renderer.IsDeviceOk() || IsDesktopCoveredByMaximizedWindow())
         {
-            Sleep(120);
+            MsgWaitForMultipleObjects(0, nullptr, FALSE, 120, QS_ALLINPUT);
             QueryPerformanceCounter(&last);
             continue;
         }
 
-        LARGE_INTEGER now{};
-        QueryPerformanceCounter(&now);
-        float dt = static_cast<float>(now.QuadPart - last.QuadPart) / static_cast<float>(freq.QuadPart);
-        last = now;
+        LARGE_INTEGER frameStart{};
+        QueryPerformanceCounter(&frameStart);
+        float dt = static_cast<float>(frameStart.QuadPart - last.QuadPart) / static_cast<float>(freq.QuadPart);
+        last = frameStart;
         dt = std::max(0.001f, std::min(dt, 0.1f));
 
         float burst = 0.0f;
@@ -480,6 +578,22 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int)
         if (g_app.audioActive)
             g_app.audio.SetFireIntensity(liveI);
         g_app.snowGlobes.Tick(dt);
+
+        // Pace live wallpaper to user's chosen FPS limit while waking immediately on mouse/tray messages
+        int targetFps = GetTargetFps(g_app.settings.fpsLimit);
+        if (targetFps > 0)
+        {
+            double targetFrameSec = 1.0 / static_cast<double>(targetFps);
+            LARGE_INTEGER frameEnd{};
+            QueryPerformanceCounter(&frameEnd);
+            double elapsed = static_cast<double>(frameEnd.QuadPart - frameStart.QuadPart) / static_cast<double>(freq.QuadPart);
+            if (elapsed < targetFrameSec)
+            {
+                DWORD waitMs = static_cast<DWORD>((targetFrameSec - elapsed) * 1000.0);
+                if (waitMs > 0)
+                    MsgWaitForMultipleObjects(0, nullptr, FALSE, waitMs, QS_ALLINPUT);
+            }
+        }
     }
 
     if (g_app.audioActive)

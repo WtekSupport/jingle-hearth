@@ -55,6 +55,10 @@ namespace
         float heatHazeStrength;
         float renderScale;
         float pad0;
+        float starPos[4];
+        float bunnyPos[4];
+        float clockPos[4];
+        float candlePos[6][4];
     };
 
     struct SparkCPU
@@ -116,22 +120,70 @@ FireplaceRenderer::~FireplaceRenderer()
     Shutdown();
 }
 
-bool FireplaceRenderer::Initialize(HWND primaryHwnd, UINT width, UINT height, const Settings& s, bool isPreview)
+bool FireplaceRenderer::Initialize(HWND primaryHwnd, UINT width, UINT height, const Settings& s, bool isPreview, bool isWallpaper)
 {
     m_primaryHwnd = primaryHwnd;
     m_width = std::max(64u, width);
     m_height = std::max(64u, height);
     m_settings = s;
     m_isPreview = isPreview;
+    m_isWallpaper = isWallpaper;
 
-    // Pick initial simulation grid per quality setting
+    auto capScale = [&](UINT maxLongEdge) -> float {
+        UINT longEdge = std::max(m_width, m_height);
+        if (longEdge <= maxLongEdge) return 1.0f;
+        return static_cast<float>(maxLongEdge) / static_cast<float>(longEdge);
+    };
+
+    // Pick initial simulation grid & scene scale per quality setting
     if (isPreview)
     {
         m_gx = 48; m_gy = 64; m_gz = 24;
         m_sparkCount = 140;
         m_raySteps = 28;
         m_jacobiIters = 8;
+        m_sceneScale = 1.0f;
         m_renderScale = 1.0f;
+    }
+    else if (isWallpaper)
+    {
+        // Live wallpaper runs at crisp resolution with 30 FPS pacing + GPU queue sync
+        switch (s.quality)
+        {
+        case QualityMode::Low:
+            m_gx = 64; m_gy = 80; m_gz = 32;
+            m_sparkCount = 240;
+            m_raySteps = 28;
+            m_jacobiIters = 10;
+            m_sceneScale = capScale(1280);
+            m_renderScale = 0.72f;
+            break;
+        case QualityMode::Medium:
+            m_gx = 80; m_gy = 100; m_gz = 40;
+            m_sparkCount = 400;
+            m_raySteps = 40;
+            m_jacobiIters = 12;
+            m_sceneScale = (m_width > 2560) ? 0.75f : 0.90f;
+            m_renderScale = 0.80f;
+            break;
+        case QualityMode::High:
+            m_gx = 112; m_gy = 140; m_gz = 56;
+            m_sparkCount = 580;
+            m_raySteps = 54;
+            m_jacobiIters = 16;
+            m_sceneScale = 1.0f;
+            m_renderScale = (m_width > 2560) ? 0.75f : 1.0f;
+            break;
+        case QualityMode::Auto:
+        default:
+            m_gx = 96; m_gy = 120; m_gz = 48;
+            m_sparkCount = 500;
+            m_raySteps = 48;
+            m_jacobiIters = 14;
+            m_sceneScale = (m_width > 2560) ? 0.80f : 1.0f;
+            m_renderScale = (m_width > 2560) ? 0.70f : 0.90f;
+            break;
+        }
     }
     else
     {
@@ -142,6 +194,7 @@ bool FireplaceRenderer::Initialize(HWND primaryHwnd, UINT width, UINT height, co
             m_sparkCount = 280;
             m_raySteps = 32;
             m_jacobiIters = 10;
+            m_sceneScale = (m_width > 1920) ? 0.65f : 1.0f;
             m_renderScale = (m_width > 1920) ? 0.5f : 0.75f;
             break;
         case QualityMode::Medium:
@@ -149,6 +202,7 @@ bool FireplaceRenderer::Initialize(HWND primaryHwnd, UINT width, UINT height, co
             m_sparkCount = 450;
             m_raySteps = 44;
             m_jacobiIters = 14;
+            m_sceneScale = (m_width > 1920) ? 0.75f : 1.0f;
             m_renderScale = (m_width > 1920) ? 0.62f : 0.85f;
             break;
         case QualityMode::High:
@@ -156,6 +210,7 @@ bool FireplaceRenderer::Initialize(HWND primaryHwnd, UINT width, UINT height, co
             m_sparkCount = 650;
             m_raySteps = 60;
             m_jacobiIters = 18;
+            m_sceneScale = 1.0f;
             m_renderScale = (m_width > 1920) ? 0.66f : 1.0f;
             break;
         case QualityMode::Auto:
@@ -164,8 +219,21 @@ bool FireplaceRenderer::Initialize(HWND primaryHwnd, UINT width, UINT height, co
             m_sparkCount = 520;
             m_raySteps = 50;
             m_jacobiIters = 14;
+            m_sceneScale = (m_width > 1920) ? 0.75f : 1.0f;
             m_renderScale = (m_width > 1920) ? 0.62f : 0.90f;
             break;
+        }
+    }
+
+    if (!isPreview)
+    {
+        switch (s.resolution)
+        {
+        case ResolutionMode::Scale50:  m_sceneScale = 0.50f; break;
+        case ResolutionMode::Scale75:  m_sceneScale = 0.75f; break;
+        case ResolutionMode::Scale100: m_sceneScale = 1.00f; break;
+        case ResolutionMode::Auto:
+        default: break;
         }
     }
 
@@ -205,6 +273,20 @@ bool FireplaceRenderer::CreateDeviceAndResources()
         m_deviceOk = false;
         return false;
     }
+
+    // Prevent D3D11 from queuing multiple heavy frames ahead (avoids DWM starvation!)
+    ComPtr<IDXGIDevice1> dxgiDev1;
+    if (SUCCEEDED(m_device.As(&dxgiDev1)))
+    {
+        dxgiDev1->SetMaximumFrameLatency(1);
+        if (m_isWallpaper)
+            dxgiDev1->SetGPUThreadPriority(-4);
+    }
+
+    D3D11_QUERY_DESC qd{};
+    qd.Query = D3D11_QUERY_EVENT;
+    m_device->CreateQuery(&qd, m_frameQuery.ReleaseAndGetAddressOf());
+    m_frameQueryPending = false;
 
     ComPtr<ID3D11Texture2D> backBuf;
     hr = m_swapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(backBuf.GetAddressOf()));
@@ -413,16 +495,22 @@ bool FireplaceRenderer::CreateRenderTargets(UINT w, UINT h)
         return true;
     };
 
-    UINT fw = std::max(32u, static_cast<UINT>(w * m_renderScale));
-    UINT fh = std::max(32u, static_cast<UINT>(h * m_renderScale));
-    if (!make2D(m_sceneHDR, w, h, DXGI_FORMAT_R16G16B16A16_FLOAT)) return false;
+    m_sceneWidth  = std::max(64u, static_cast<UINT>(w * m_sceneScale));
+    m_sceneHeight = std::max(64u, static_cast<UINT>(h * m_sceneScale));
+    // Ensure even dimensions for half-res bloom targets
+    m_sceneWidth  = (m_sceneWidth  + 1u) & ~1u;
+    m_sceneHeight = (m_sceneHeight + 1u) & ~1u;
+
+    UINT fw = std::max(32u, static_cast<UINT>(m_sceneWidth * m_renderScale));
+    UINT fh = std::max(32u, static_cast<UINT>(m_sceneHeight * m_renderScale));
+    if (!make2D(m_sceneHDR, m_sceneWidth, m_sceneHeight, DXGI_FORMAT_R16G16B16A16_FLOAT)) return false;
     if (!make2D(m_fireHDR, fw, fh, DXGI_FORMAT_R16G16B16A16_FLOAT)) return false;
-    if (!make2D(m_bloomA, w / 2, h / 2, DXGI_FORMAT_R16G16B16A16_FLOAT)) return false;
-    if (!make2D(m_bloomB, w / 2, h / 2, DXGI_FORMAT_R16G16B16A16_FLOAT)) return false;
+    if (!make2D(m_bloomA, m_sceneWidth / 2, m_sceneHeight / 2, DXGI_FORMAT_R16G16B16A16_FLOAT)) return false;
+    if (!make2D(m_bloomB, m_sceneWidth / 2, m_sceneHeight / 2, DXGI_FORMAT_R16G16B16A16_FLOAT)) return false;
 
     // Scene depth buffer (typeless so we can both write SV_Depth and sample as SRV)
     D3D11_TEXTURE2D_DESC dd{};
-    dd.Width = w; dd.Height = h;
+    dd.Width = m_sceneWidth; dd.Height = m_sceneHeight;
     dd.MipLevels = 1; dd.ArraySize = 1;
     dd.Format = DXGI_FORMAT_R32_TYPELESS;
     dd.SampleDesc.Count = 1;
@@ -485,6 +573,7 @@ bool FireplaceRenderer::AddSecondaryWindow(HWND hwnd, UINT width, UINT height)
 void FireplaceRenderer::Resize(UINT width, UINT height)
 {
     if (!m_deviceOk || width == 0 || height == 0) return;
+    WaitForPreviousFrame();
     m_width = width;
     m_height = height;
     m_backBufferRTV.Reset();
@@ -647,18 +736,41 @@ void FireplaceRenderer::DispatchFluidSim(float dt, float burstStrength)
     m_ctx->CSSetShader(nullptr, nullptr, 0);
 }
 
+void FireplaceRenderer::WaitForPreviousFrame()
+{
+    if (!m_frameQuery || !m_frameQueryPending || !m_ctx)
+        return;
+
+    // Politely wait for previous GPU frame to finish so we NEVER pile up a GPU backlog
+    // that could starve DWM or freeze the desktop.
+    ULONGLONG startMs = GetTickCount64();
+    while (m_ctx->GetData(m_frameQuery.Get(), nullptr, 0, 0) == S_FALSE)
+    {
+        if (GetTickCount64() - startMs > 250)
+            break;
+        Sleep(1);
+    }
+    m_frameQueryPending = false;
+}
+
 void FireplaceRenderer::RenderFrame(float dt, float crackleBurstStrength, float& outLiveFireIntensity)
 {
     if (!m_deviceOk) return;
+    if (m_isWallpaper)
+        WaitForPreviousFrame();
     m_totalTime += dt;
 
     // Auto quality smooth adaptation
     m_smoothedDt = m_smoothedDt * 0.92f + std::min(dt, 0.1f) * 0.08f;
     if (m_settings.quality == QualityMode::Auto && !m_isPreview)
     {
-        if (m_smoothedDt > 0.024f && m_raySteps > 28)
+        int targetFps = m_isWallpaper ? GetTargetFps(m_settings.fpsLimit) : 60;
+        float baseFrame = (targetFps > 0) ? (1.0f / static_cast<float>(targetFps)) : (1.0f / 60.0f);
+        float hiThresh = baseFrame * 1.35f;
+        float loThresh = baseFrame * 1.10f;
+        if (m_smoothedDt > hiThresh && m_raySteps > 28)
             m_raySteps -= 1;
-        else if (m_smoothedDt < 0.014f && m_raySteps < 58)
+        else if (m_smoothedDt < loThresh && m_raySteps < 58)
             m_raySteps += 1;
     }
 
@@ -719,8 +831,8 @@ void FireplaceRenderer::RenderFrame(float dt, float crackleBurstStrength, float&
     float hourAngle = ((st.wHour % 12) + st.wMinute / 60.0f) / 12.0f * kTwoPi;
 
     FrameParamsCB fcb{};
-    fcb.resolution[0] = static_cast<float>(m_width);
-    fcb.resolution[1] = static_cast<float>(m_height);
+    fcb.resolution[0] = static_cast<float>(m_sceneWidth);
+    fcb.resolution[1] = static_cast<float>(m_sceneHeight);
     fcb.invResolution[0] = 1.0f / fcb.resolution[0];
     fcb.invResolution[1] = 1.0f / fcb.resolution[1];
     fcb.time = m_totalTime;
@@ -750,6 +862,16 @@ void FireplaceRenderer::RenderFrame(float dt, float crackleBurstStrength, float&
     fcb.bloomStrength = fp.bloomStrength;
     fcb.heatHazeStrength = fp.heatHazeStrength;
     fcb.renderScale = m_renderScale;
+    fcb.starPos[0] = m_props.star[0];   fcb.starPos[1] = m_props.star[1];   fcb.starPos[2] = m_props.star[2];   fcb.starPos[3] = 0.0f;
+    fcb.bunnyPos[0] = m_props.bunny[0]; fcb.bunnyPos[1] = m_props.bunny[1]; fcb.bunnyPos[2] = m_props.bunny[2]; fcb.bunnyPos[3] = 0.0f;
+    fcb.clockPos[0] = m_props.clock[0]; fcb.clockPos[1] = m_props.clock[1]; fcb.clockPos[2] = m_props.clock[2]; fcb.clockPos[3] = 0.0f;
+    for (int ci = 0; ci < 6; ++ci)
+    {
+        fcb.candlePos[ci][0] = m_props.candles[ci][0];
+        fcb.candlePos[ci][1] = m_props.candles[ci][1];
+        fcb.candlePos[ci][2] = m_props.candles[ci][2];
+        fcb.candlePos[ci][3] = 0.0f;
+    }
 
     D3D11_MAPPED_SUBRESOURCE mapped{};
     if (SUCCEEDED(m_ctx->Map(m_cbFrame.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
@@ -772,7 +894,7 @@ void FireplaceRenderer::RenderFrame(float dt, float crackleBurstStrength, float&
     };
 
     // Pass A: Scene SDF + Depth
-    setVP(m_width, m_height);
+    setVP(m_sceneWidth, m_sceneHeight);
     m_ctx->OMSetRenderTargets(1, m_sceneHDR.rtv.GetAddressOf(), m_sceneDSV.Get());
     m_ctx->OMSetDepthStencilState(m_dsWrite.Get(), 0);
     m_ctx->OMSetBlendState(m_blendOpaque.Get(), nullptr, 0xFFFFFFFF);
@@ -783,8 +905,8 @@ void FireplaceRenderer::RenderFrame(float dt, float crackleBurstStrength, float&
     // Pass B: Volumetric Fire Raymarch (depth-tested against scene depth!)
     ID3D11RenderTargetView* nullRTV = nullptr;
     m_ctx->OMSetRenderTargets(1, &nullRTV, nullptr); // unbind DSV so we can read depth SRV
-    UINT fw = std::max(32u, static_cast<UINT>(m_width * m_renderScale));
-    UINT fh = std::max(32u, static_cast<UINT>(m_height * m_renderScale));
+    UINT fw = std::max(32u, static_cast<UINT>(m_sceneWidth * m_renderScale));
+    UINT fh = std::max(32u, static_cast<UINT>(m_sceneHeight * m_renderScale));
     setVP(fw, fh);
     float clearZero[4] = { 0, 0, 0, 0 };
     m_ctx->ClearRenderTargetView(m_fireHDR.rtv.Get(), clearZero);
@@ -809,7 +931,7 @@ void FireplaceRenderer::RenderFrame(float dt, float crackleBurstStrength, float&
     // Pass C2: 3D Ultra-Realistic Glass Snow Globes onto Scene HDR (before Bloom + ACES!)
     if (m_globeCount > 0 && m_globeSRV && m_globeIconSRV)
     {
-        setVP(m_width, m_height);
+        setVP(m_sceneWidth, m_sceneHeight);
         m_ctx->OMSetRenderTargets(1, m_sceneHDR.rtv.GetAddressOf(), nullptr);
         m_ctx->OMSetDepthStencilState(m_dsDisabled.Get(), 0);
         m_ctx->OMSetBlendState(m_blendAlpha.Get(), nullptr, 0xFFFFFFFF);
@@ -826,8 +948,8 @@ void FireplaceRenderer::RenderFrame(float dt, float crackleBurstStrength, float&
 
     m_ctx->OMSetBlendState(m_blendOpaque.Get(), nullptr, 0xFFFFFFFF);
 
-    // Pass D: Bloom threshold (half res)
-    setVP(m_width / 2, m_height / 2);
+    // Pass D: Bloom threshold (half scene res)
+    setVP(m_sceneWidth / 2, m_sceneHeight / 2);
     m_ctx->VSSetShader(m_vsFullscreen.Get(), nullptr, 0);
     m_ctx->OMSetRenderTargets(1, m_bloomA.rtv.GetAddressOf(), nullptr);
     ID3D11ShaderResourceView* threshSRVs[2] = { m_sceneHDR.srv.Get(), m_fireHDR.srv.Get() };
@@ -858,7 +980,8 @@ void FireplaceRenderer::RenderFrame(float dt, float crackleBurstStrength, float&
     m_ctx->Draw(3, 0);
     m_ctx->PSSetShaderResources(0, 3, nullSRVs);
 
-    HRESULT hr = m_swapChain->Present(1, 0);
+    UINT syncInterval = (m_isWallpaper && GetTargetFps(m_settings.fpsLimit) > 0) ? 0u : 1u;
+    HRESULT hr = m_swapChain->Present(syncInterval, 0);
     if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET)
     {
         Shutdown();
@@ -882,6 +1005,13 @@ void FireplaceRenderer::RenderFrame(float dt, float crackleBurstStrength, float&
             m_ctx->Draw(3, 0);
         }
         sec.swapChain->Present(0, 0);
+    }
+
+    if (m_isWallpaper && m_frameQuery)
+    {
+        m_ctx->End(m_frameQuery.Get());
+        m_ctx->Flush();
+        m_frameQueryPending = true;
     }
 }
 
@@ -1014,6 +1144,8 @@ void FireplaceRenderer::Shutdown()
         m_vel[i] = {}; m_temp[i] = {}; m_fuel[i] = {}; m_smoke[i] = {}; m_press[i] = {};
     }
     m_div = {}; m_curl = {};
+    m_frameQuery.Reset();
+    m_frameQueryPending = false;
     m_backBufferRTV.Reset();
     m_swapChain.Reset();
     m_ctx.Reset();

@@ -9,6 +9,21 @@
 
 using Microsoft::WRL::ComPtr;
 
+struct ScenePropPositions
+{
+    float star[3]       = { -0.56f, 1.444f, 0.35f };
+    float bunny[3]      = { -0.76f, 1.444f, 0.38f };
+    float clock[3]      = { -1.30f, 0.026f, 0.45f };
+    float candles[6][3] = {
+        { -1.32f, 1.446f, 0.28f },
+        { -1.14f, 1.446f, 0.34f },
+        {  1.14f, 1.446f, 0.34f },
+        {  1.32f, 1.446f, 0.28f },
+        { -0.96f, 0.027f, 0.48f },
+        {  1.12f, 0.027f, 0.50f },
+    };
+};
+
 struct SnowGlobeRenderItem
 {
     float basePos[3];
@@ -39,7 +54,7 @@ public:
     FireplaceRenderer();
     ~FireplaceRenderer();
 
-    bool Initialize(HWND primaryHwnd, UINT width, UINT height, const Settings& s, bool isPreview);
+    bool Initialize(HWND primaryHwnd, UINT width, UINT height, const Settings& s, bool isPreview, bool isWallpaper = false);
     bool AddSecondaryWindow(HWND hwnd, UINT width, UINT height);
     void Resize(UINT width, UINT height);
     void RenderFrame(float dt, float crackleBurstStrength, float& outLiveFireIntensity);
@@ -49,6 +64,9 @@ public:
     void SetSnowGlobes(const std::vector<SnowGlobeRenderItem>& items, const std::vector<uint8_t>& iconAtlasRGBA, UINT iconSize, UINT iconCount);
     void UpdateSnowGlobeStates(const std::vector<SnowGlobeRenderItem>& items);
     void ClearSnowGlobes();
+
+    // Movable 3D scene decor props (star, bunny, antique clock, 6 candles)
+    void SetScenePropPositions(const ScenePropPositions& props) { m_props = props; }
 
     bool IsDeviceOk() const { return m_deviceOk; }
 
@@ -62,17 +80,24 @@ private:
     void DispatchFluidSim(float dt, float burstStrength);
     void UnbindComputeResources();
 
+    void WaitForPreviousFrame();
+
     HWND m_primaryHwnd = nullptr;
     UINT m_width = 1280;
     UINT m_height = 720;
+    UINT m_sceneWidth = 1280;
+    UINT m_sceneHeight = 720;
     Settings m_settings;
     bool m_isPreview = false;
+    bool m_isWallpaper = false;
     bool m_deviceOk = false;
 
     ComPtr<ID3D11Device>        m_device;
     ComPtr<ID3D11DeviceContext> m_ctx;
     ComPtr<IDXGISwapChain>      m_swapChain;
     ComPtr<ID3D11RenderTargetView> m_backBufferRTV;
+    ComPtr<ID3D11Query>         m_frameQuery;
+    bool                        m_frameQueryPending = false;
 
     // Shaders
     ComPtr<ID3D11ComputeShader> m_csInject;
@@ -153,6 +178,7 @@ private:
     float m_totalTime = 0.0f;
     float m_simTime = 0.0f;
     float m_smoothedDt = 1.0f / 60.0f;
+    float m_sceneScale = 1.0f;
     float m_renderScale = 1.0f;
     UINT  m_raySteps = 56;
     UINT  m_jacobiIters = 14;
@@ -164,4 +190,5 @@ private:
     float m_burstPos[3] = { 0.0f, 0.30f, 0.0f };
     float m_camPos[3] = {}, m_camRight[3] = {}, m_camUp[3] = {}, m_camFwd[3] = {};
     float m_fovScale = 0.42f;
+    ScenePropPositions m_props;
 };

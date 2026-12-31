@@ -13,5 +13,7 @@
 #define IDC_DECOR_CHECK         1008
 #define IDC_CLOCK_CHECK         1009
 #define IDC_DEFAULTS_BTN        1010
+#define IDC_RESOLUTION_COMBO    1011
+#define IDC_FPS_COMBO           1012
 
 #define IDI_MAIN                201

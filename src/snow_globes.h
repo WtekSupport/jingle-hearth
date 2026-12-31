@@ -65,6 +65,28 @@ struct GiftBox
     float openAmt = 0.0f;          // 0 = closed, 1 = lid open
 };
 
+struct SceneProp
+{
+    int   id = 0;                  // 0=Star, 1=Bunny, 2=Clock, 3..8=Candles 0..5
+    std::wstring name;
+    float wx = 0.0f;
+    float wy = 0.0f;
+    float wz = 0.0f;
+    float vx = 0.0f;
+    float vy = 0.0f;
+    float vz = 0.0f;
+    bool  resting = true;
+    float centerOffsetY = 0.16f;   // Visual center height above basePos
+    float hitWorldRadius = 0.12f;  // Hit-test sphere radius in world units
+    float worldRadius = 0.08f;     // Clamp / footprint radius
+    int   shelfRow = 0;            // 0=mantel, 1=hearth, 2=left, 3=right
+
+    float screenCx = 0.0f;
+    float screenCy = 0.0f;
+    float screenRadius = 28.0f;
+    float screenBaseY = 0.0f;
+};
+
 class SnowGlobeIcons
 {
 public:
@@ -94,9 +116,13 @@ private:
     HWND FindDesktopTopWindow() const;
     void HideOriginalIcons();
     void RestoreOriginalIcons();
+    void StartIconWatchdog(HWND listView);
+    void StopIconWatchdog();
 
     void ClearItems();
     void EnumerateDesktopItems();
+    void InitSceneProps();
+    void SyncPropsToRenderer();
     void BuildGiftBoxes();
     void ApplyDefaultShelfLayout();
     void LoadSavedLayout();
@@ -109,6 +135,7 @@ private:
     void RenderHitAndTooltipOverlay();
     int  HitTestGlobe(int x, int y) const;
     int  HitTestBox(int x, int y) const;
+    int  HitTestProp(int x, int y) const;
     int  HitTestPanelItem(int x, int y, bool& outHitClose, bool& outInsidePanel) const;
     void ComputeOpenPanelGeometry();
     void LaunchItem(int index);
@@ -123,6 +150,7 @@ private:
     HWND m_hwnd = nullptr;
     HWND m_desktopListView = nullptr;
     HWND m_desktopTopHwnd = nullptr;
+    HANDLE m_watchdogStopEvent = nullptr;
     bool m_hidOriginal = false;
     bool m_wasListViewVisible = true;
     bool m_enabled = true;
@@ -136,6 +164,7 @@ private:
 
     std::vector<GlobeItem> m_items;
     std::vector<GiftBox> m_boxes;
+    std::vector<SceneProp> m_props;
     std::vector<SnowGlobeRenderItem> m_gpuItems;
     std::vector<uint8_t> m_iconAtlasRGBA;
     UINT m_iconSize = 64;
@@ -145,6 +174,7 @@ private:
     int   m_hoverGlobe = -1;
     int   m_selectedGlobe = -1;
     int   m_hoverBox = -1;
+    int   m_hoverProp = -1;
     int   m_openBoxIndex = -1;
     int   m_hoverPanelItem = -1;
     int   m_selectedPanelItem = -1;
@@ -153,8 +183,8 @@ private:
     struct PanelTile { int itemIndex; RECT rect; };
     std::vector<PanelTile> m_panelTiles;
 
-    // Drag state (can drag a loose globe, a gift box, or pull an icon out of an open box!)
-    enum class DragKind { None, Globe, Box, PanelIcon };
+    // Drag state (can drag a loose globe, a gift box, a scene prop, or pull an icon out of an open box!)
+    enum class DragKind { None, Globe, Box, PanelIcon, Prop };
     DragKind m_dragKind = DragKind::None;
     int   m_dragIndex = -1;
     bool  m_isDragging = false;

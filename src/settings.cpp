@@ -39,6 +39,14 @@ void LoadSettings(Settings& out)
     if (q > 3) q = 0;
     out.quality = static_cast<QualityMode>(q);
 
+    DWORD res = ReadDword(hKey, L"Resolution", static_cast<DWORD>(out.resolution));
+    if (res > 3) res = 0;
+    out.resolution = static_cast<ResolutionMode>(res);
+
+    DWORD fps = ReadDword(hKey, L"FpsLimit", static_cast<DWORD>(out.fpsLimit));
+    if (fps > 4) fps = 1;
+    out.fpsLimit = static_cast<FpsLimit>(fps);
+
     DWORD fi = ReadDword(hKey, L"FireIntensity", static_cast<DWORD>(out.intensity));
     if (fi > 2) fi = 1;
     out.intensity = static_cast<FireIntensity>(fi);
@@ -63,6 +71,8 @@ void SaveSettings(const Settings& s)
     WriteDword(hKey, L"MusicVolume", static_cast<DWORD>(s.musicVolume));
     WriteDword(hKey, L"FireVolume", static_cast<DWORD>(s.fireVolume));
     WriteDword(hKey, L"Quality", static_cast<DWORD>(s.quality));
+    WriteDword(hKey, L"Resolution", static_cast<DWORD>(s.resolution));
+    WriteDword(hKey, L"FpsLimit", static_cast<DWORD>(s.fpsLimit));
     WriteDword(hKey, L"FireIntensity", static_cast<DWORD>(s.intensity));
     WriteDword(hKey, L"OtherMonitors", static_cast<DWORD>(s.otherMonitors));
     WriteDword(hKey, L"DecorEnabled", s.decorEnabled ? 1 : 0);
@@ -93,6 +103,8 @@ static void ApplySettingsToControls(HWND hDlg, const Settings& s)
     UpdatePercentLabel(hDlg, IDC_FIRE_VOL_VALUE, s.fireVolume);
 
     SendDlgItemMessageW(hDlg, IDC_QUALITY_COMBO, CB_SETCURSEL, static_cast<WPARAM>(s.quality), 0);
+    SendDlgItemMessageW(hDlg, IDC_RESOLUTION_COMBO, CB_SETCURSEL, static_cast<WPARAM>(s.resolution), 0);
+    SendDlgItemMessageW(hDlg, IDC_FPS_COMBO, CB_SETCURSEL, static_cast<WPARAM>(s.fpsLimit), 0);
     SendDlgItemMessageW(hDlg, IDC_INTENSITY_COMBO, CB_SETCURSEL, static_cast<WPARAM>(s.intensity), 0);
     SendDlgItemMessageW(hDlg, IDC_MONITORS_COMBO, CB_SETCURSEL, static_cast<WPARAM>(s.otherMonitors), 0);
 
@@ -121,6 +133,19 @@ static INT_PTR CALLBACK SettingsDlgProc(HWND hDlg, UINT msg, WPARAM wParam, LPAR
         SendMessageW(qCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Low"));
         SendMessageW(qCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Medium"));
         SendMessageW(qCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"High"));
+
+        HWND rCombo = GetDlgItem(hDlg, IDC_RESOLUTION_COMBO);
+        SendMessageW(rCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Auto"));
+        SendMessageW(rCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"50% (Performance)"));
+        SendMessageW(rCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"75% (Balanced)"));
+        SendMessageW(rCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"100% (Native)"));
+
+        HWND fCombo = GetDlgItem(hDlg, IDC_FPS_COMBO);
+        SendMessageW(fCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"24 FPS (Eco)"));
+        SendMessageW(fCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"30 FPS (Balanced)"));
+        SendMessageW(fCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"45 FPS"));
+        SendMessageW(fCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"60 FPS (Smooth)"));
+        SendMessageW(fCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Unlimited (VSync)"));
 
         HWND iCombo = GetDlgItem(hDlg, IDC_INTENSITY_COMBO);
         SendMessageW(iCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Smoldering embers"));
@@ -174,6 +199,12 @@ static INT_PTR CALLBACK SettingsDlgProc(HWND hDlg, UINT msg, WPARAM wParam, LPAR
 
             LRESULT qSel = SendDlgItemMessageW(hDlg, IDC_QUALITY_COMBO, CB_GETCURSEL, 0, 0);
             ctx->temp.quality = (qSel >= 0 && qSel <= 3) ? static_cast<QualityMode>(qSel) : QualityMode::Auto;
+
+            LRESULT rSel = SendDlgItemMessageW(hDlg, IDC_RESOLUTION_COMBO, CB_GETCURSEL, 0, 0);
+            ctx->temp.resolution = (rSel >= 0 && rSel <= 3) ? static_cast<ResolutionMode>(rSel) : ResolutionMode::Auto;
+
+            LRESULT fSel = SendDlgItemMessageW(hDlg, IDC_FPS_COMBO, CB_GETCURSEL, 0, 0);
+            ctx->temp.fpsLimit = (fSel >= 0 && fSel <= 4) ? static_cast<FpsLimit>(fSel) : FpsLimit::Fps30;
 
             LRESULT iSel = SendDlgItemMessageW(hDlg, IDC_INTENSITY_COMBO, CB_GETCURSEL, 0, 0);
             ctx->temp.intensity = (iSel >= 0 && iSel <= 2) ? static_cast<FireIntensity>(iSel) : FireIntensity::Calm;
