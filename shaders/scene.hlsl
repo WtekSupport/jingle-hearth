@@ -57,9 +57,9 @@ float2 MapScene(float3 p, out int outMat)
     float d = 100.0;
     outMat = MAT_WALL;
 
-    // Firebox opening ~ 1.6 wide, 1.25 tall (about 60% of 16:9 screen)
+    // Firebox opening ~ 1.6 wide, 1.08 tall (leaves headroom above lowered mantelpiece for 2-3 rows of globes)
     const float fw = 0.86;
-    const float fh = 1.18;
+    const float fh = 1.08;
     const float fd = 0.44;
 
     // 1. Wide, deep stone hearth tabletop (comfortably seats 80-90+ snow globes in staggered rows)
@@ -121,7 +121,7 @@ float2 MapScene(float3 p, out int outMat)
     }
 
     // 4. Brick arch trim lip (conservative bound)
-    float archBound = sdBox(p - float3(0, 1.05, 0.26), float3(fw + 0.26, 0.40, 0.10));
+    float archBound = sdBox(p - float3(0, 0.95, 0.26), float3(fw + 0.26, 0.40, 0.10));
     if (archBound < d)
     {
         if (archBound > 0.025)
@@ -130,7 +130,7 @@ float2 MapScene(float3 p, out int outMat)
         }
         else
         {
-            float archDist = abs(length(float2(p.x * 0.72, (p.y - 0.58) * 1.15)) - 0.70);
+            float archDist = abs(length(float2(p.x * 0.72, (p.y - 0.48) * 1.15)) - 0.70);
             float dArch = max(archDist - 0.10, abs(p.z - 0.26) - 0.05);
             if (dArch < d) { d = dArch; outMat = MAT_BRICK; }
         }
@@ -196,9 +196,9 @@ float2 MapScene(float3 p, out int outMat)
         }
     }
 
-    // 7. Wooden mantelpiece (slightly deepened for 2-3 comfortable staggered rows of globes)
-    float dMantelMain = sdRoundBox(p - float3(0, 1.48, 0.26), float3(1.60, 0.068, 0.28), 0.016);
-    float dMantelTrim = sdRoundBox(p - float3(0, 1.40, 0.23), float3(1.52, 0.032, 0.22), 0.010);
+    // 7. Wooden mantelpiece (lowered by -0.12 so 2-3 rows of globes are completely visible with headroom!)
+    float dMantelMain = sdRoundBox(p - float3(0, 1.36, 0.26), float3(1.60, 0.068, 0.28), 0.016);
+    float dMantelTrim = sdRoundBox(p - float3(0, 1.28, 0.23), float3(1.52, 0.032, 0.22), 0.010);
     float dMantel = min(dMantelMain, dMantelTrim);
     if (dMantel < d) { d = dMantel; outMat = MAT_MANTEL; }
 
@@ -257,7 +257,7 @@ float2 MapScene(float3 p, out int outMat)
     if (gDecorEnabled > 0.5)
     {
         // Spruce branch draped along mantel front edge (conservative bound)
-        float brBound = sdBox(p - float3(-0.02, 1.56, 0.42), float3(1.40, 0.14, 0.12));
+        float brBound = sdBox(p - float3(-0.02, 1.44, 0.42), float3(1.40, 0.14, 0.12));
         if (brBound < d)
         {
             if (brBound > 0.025)
@@ -267,8 +267,8 @@ float2 MapScene(float3 p, out int outMat)
             else
             {
                 float branchWave = sin(p.x * 2.6 + 0.5) * 0.045;
-                float dBranch = sdCapsule(p, float3(-1.32, 1.56 + branchWave * 0.5, 0.42),
-                                             float3( 1.28, 1.57 + branchWave, 0.41), 0.038);
+                float dBranch = sdCapsule(p, float3(-1.32, 1.44 + branchWave * 0.5, 0.42),
+                                             float3( 1.28, 1.45 + branchWave, 0.41), 0.038);
                 if (dBranch < 0.08 && abs(p.x) < 1.38)
                 {
                     float needles = (ValueNoise3D(p * 42.0) - 0.5) * 0.036;
@@ -278,8 +278,8 @@ float2 MapScene(float3 p, out int outMat)
             }
         }
 
-        // Two knitted stockings gently swaying from mantel hooks (conservative bound per side)
-        float sockBound = sdBox(float3(abs(p.x) - 1.09, p.y - 1.18, p.z - 0.46), float3(0.22, 0.28, 0.14));
+        // Two knitted stockings gently swaying from mantel hooks (tucked closer to the fireplace arch, clear of side shelves!)
+        float sockBound = sdBox(float3(abs(p.x) - 0.94, p.y - 1.06, p.z - 0.46), float3(0.22, 0.28, 0.14));
         if (sockBound < d)
         {
             if (sockBound > 0.025)
@@ -291,9 +291,9 @@ float2 MapScene(float3 p, out int outMat)
                 [loop]
                 for (int st = 0; st < 2; ++st)
                 {
-                    float sx = (st == 0) ? -1.10 : 1.08;
+                    float sx = (st == 0) ? -0.94 : 0.94;
                     float angle = sin(gTime * 0.95 + st * 2.2) * 0.065 + sin(gTime * 1.7 + st) * 0.02;
-                    float3 sp = p - float3(sx, 1.38, 0.46);
+                    float3 sp = p - float3(sx, 1.26, 0.46);
                     float ca = cos(angle), sa = sin(angle);
                     sp.xy = float2(ca * sp.x - sa * sp.y, sa * sp.x + ca * sp.y);
                     float dCuff = sdRoundBox(sp - float3(0, -0.02, 0), float3(0.072, 0.045, 0.028), 0.018);
@@ -307,7 +307,7 @@ float2 MapScene(float3 p, out int outMat)
         }
 
         // Six wax candles with melted wax drips (two conservative bounds: mantel sides + hearth)
-        float cMantelBound = sdBox(float3(abs(p.x) - 1.23, p.y - 1.74, p.z - 0.31), float3(0.24, 0.28, 0.16));
+        float cMantelBound = sdBox(float3(abs(p.x) - 1.23, p.y - 1.62, p.z - 0.31), float3(0.24, 0.28, 0.16));
         float cHearthBound = sdBox(float3(abs(p.x) - 1.04, p.y - 0.15, p.z - 0.49), float3(0.22, 0.22, 0.14));
         float cAnyBound = min(cMantelBound, cHearthBound);
         if (cAnyBound < d)
@@ -319,10 +319,10 @@ float2 MapScene(float3 p, out int outMat)
             else
             {
                 static const float3 kCandlePos[6] = {
-                    float3(-1.32, 1.54, 0.28),
-                    float3(-1.14, 1.54, 0.34),
-                    float3( 1.14, 1.54, 0.34),
-                    float3( 1.32, 1.54, 0.28),
+                    float3(-1.32, 1.42, 0.28),
+                    float3(-1.14, 1.42, 0.34),
+                    float3( 1.14, 1.42, 0.34),
+                    float3( 1.32, 1.42, 0.28),
                     float3(-0.96, 0.00, 0.48), // left hearth candle right next to antique clock
                     float3( 1.12, 0.00, 0.50),
                 };
@@ -368,7 +368,7 @@ float2 MapScene(float3 p, out int outMat)
         }
 
         // Plush white bunny sitting on the left side of the mantelpiece (conservative bound)
-        float bunnyBound = sdBox(p - float3(-0.76, 1.74, 0.38), float3(0.20, 0.24, 0.18));
+        float bunnyBound = sdBox(p - float3(-0.76, 1.62, 0.38), float3(0.20, 0.24, 0.18));
         if (bunnyBound < d)
         {
             if (bunnyBound > 0.025)
@@ -377,7 +377,7 @@ float2 MapScene(float3 p, out int outMat)
             }
             else
             {
-                float3 bp = p - float3(-0.76, 1.548, 0.38);
+                float3 bp = p - float3(-0.76, 1.428, 0.38);
                 float ba = -0.34;
                 float cb = cos(ba), sb = sin(ba);
                 bp.xz = float2(cb * bp.x - sb * bp.z, sb * bp.x + cb * bp.z);
@@ -416,7 +416,7 @@ float2 MapScene(float3 p, out int outMat)
         }
 
         // Faceted glass Christmas star standing on its two bottom rays (conservative bound)
-        float starBound = sdBox(p - float3(-0.56, 1.72, 0.35), float3(0.24, 0.23, 0.12));
+        float starBound = sdBox(p - float3(-0.56, 1.60, 0.35), float3(0.24, 0.23, 0.12));
         if (starBound < d)
         {
             if (starBound > 0.025)
@@ -425,7 +425,7 @@ float2 MapScene(float3 p, out int outMat)
             }
             else
             {
-                float3 stp = p - float3(-0.56, 1.702, 0.35);
+                float3 stp = p - float3(-0.56, 1.582, 0.35);
                 float sa = -0.18;
                 float cs = cos(sa), sn = sin(sa);
                 stp.xz = float2(cs * stp.x - sn * stp.z, sn * stp.x + cs * stp.z);
@@ -564,7 +564,7 @@ float2 MapScene(float3 p, out int outMat)
     // 9.5 Realistic folded red satin Christmas bow centered above the fireplace (conservative bound)
     if (gDecorEnabled > 0.5)
     {
-        float bowBound = sdBox(p - float3(0.0, 1.34, 0.54), float3(0.28, 0.30, 0.12));
+        float bowBound = sdBox(p - float3(0.0, 1.22, 0.54), float3(0.28, 0.30, 0.12));
         if (bowBound < d)
         {
             if (bowBound > 0.025)
@@ -573,7 +573,7 @@ float2 MapScene(float3 p, out int outMat)
             }
             else
             {
-                float3 bwp = p - float3(0.0, 1.445, 0.535);
+                float3 bwp = p - float3(0.0, 1.325, 0.535);
                 float bx = abs(bwp.x);
 
                 // Pinched wrapped center knot with gentle cloth gather creases
@@ -668,7 +668,7 @@ float2 MapScene(float3 p, out int outMat)
     // Optional centered clock kept compatible with settings toggle (conservative bound)
     if (gClockEnabled > 0.5)
     {
-        float clkBound = sdBox(p - float3(0.0, 1.72, 0.36), float3(0.20, 0.22, 0.12));
+        float clkBound = sdBox(p - float3(0.0, 1.60, 0.36), float3(0.20, 0.22, 0.12));
         if (clkBound < d)
         {
             if (clkBound > 0.025)
@@ -677,7 +677,7 @@ float2 MapScene(float3 p, out int outMat)
             }
             else
             {
-                float3 clkP = p - float3(0.0, 1.72, 0.36);
+                float3 clkP = p - float3(0.0, 1.60, 0.36);
                 float dCase = sdRoundBox(clkP, float3(0.145, 0.175, 0.068), 0.018);
                 float dDial = max(length(clkP.xy - float2(0, 0.02)) - 0.105, abs(clkP.z - 0.069) - 0.008);
                 if (dCase < d) { d = dCase; outMat = MAT_BRASS; }
@@ -1091,7 +1091,7 @@ SceneOut PSScene(VSOut input)
         }
         else
         {
-            dxy = p.xy - float2(0.0, 1.74);
+            dxy = p.xy - float2(0.0, 1.62);
         }
         albedo = ClockDialColor(dxy);
         emissive = albedo * 0.18;
@@ -1214,10 +1214,10 @@ SceneOut PSScene(VSOut input)
     if (gDecorEnabled > 0.5)
     {
         static const float3 kCLPos[6] = {
-            float3(-1.32, 1.87, 0.28),
-            float3(-1.14, 1.77, 0.34),
-            float3( 1.14, 1.81, 0.34),
-            float3( 1.32, 1.89, 0.28),
+            float3(-1.32, 1.75, 0.28),
+            float3(-1.14, 1.65, 0.34),
+            float3( 1.14, 1.69, 0.34),
+            float3( 1.32, 1.77, 0.28),
             float3(-0.96, 0.25, 0.48),
             float3( 1.12, 0.20, 0.50),
         };

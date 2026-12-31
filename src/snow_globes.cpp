@@ -16,8 +16,8 @@ namespace
 {
     SnowGlobeIcons* g_instance = nullptr;
 
-    // Exact physical 3D shelf surface bounds (matching widened shaders/scene.hlsl)
-    constexpr float kMantelY     = 1.562f;
+    // Exact physical 3D shelf surface bounds (matching lowered mantelpiece in shaders/scene.hlsl)
+    constexpr float kMantelY     = 1.442f;
     constexpr float kMantelXMin  = -1.50f;
     constexpr float kMantelXMax  =  1.50f;
     constexpr float kMantelZMin  =  0.27f;
@@ -488,13 +488,17 @@ void SnowGlobeIcons::ApplyDefaultShelfLayout()
     const size_t n = m_items.size();
     if (n == 0) return;
 
-    // Comfortably distribute up to 150-200+ icons across all 4 physical surfaces:
-    // Hearth tabletop (~52%), Mantelpiece (~27%), Left Wall Shelf (~12%), Right Wall Shelf (~9%)
-    size_t leftCount  = (n >= 8)  ? std::min<size_t>(22, std::max<size_t>(2, (n * 12) / 100)) : 0;
-    size_t rightCount = (n >= 10) ? std::min<size_t>(16, std::max<size_t>(2, (n * 9)  / 100)) : 0;
-    size_t rem        = n - leftCount - rightCount;
-    size_t topCount   = (rem <= 16) ? ((rem + 1) / 2) : std::min<size_t>(48, (rem * 35) / 100);
-    size_t botCount   = rem - topCount;
+    // Priority: clean SINGLE row on the upper mantelpiece (up to 14 icons);
+    // excess icons are automatically hung on the Christmas tree as baubles, plus side shelves & wide hearth tabletop!
+    size_t topCount   = std::min<size_t>(14, (n <= 14) ? n : std::max<size_t>(6, std::min<size_t>(14, n / 3)));
+    size_t rem        = n - topCount;
+    size_t leftCount  = (rem >= 6)  ? std::min<size_t>(18, std::max<size_t>(2, rem / 6)) : 0;
+    size_t rightCount = (rem >= 10) ? std::min<size_t>(12, std::max<size_t>(2, rem / 8)) : 0;
+    rem -= (leftCount + rightCount);
+
+    // Hang excess icons directly onto the Christmas tree as swaying glass baubles!
+    size_t treeCount  = (rem >= 6)  ? std::min<size_t>(28, std::max<size_t>(4, (rem * 35) / 100)) : 0;
+    size_t botCount   = rem - treeCount;
 
     auto layoutSurface = [&](size_t startIdx, size_t count, float shelfY, float xMin, float xMax, float zBack, float zFront, int shelfRow, size_t maxSingleRow, size_t maxDepthRows)
     {
@@ -514,7 +518,7 @@ void SnowGlobeIcons::ApplyDefaultShelfLayout()
             size_t col = i % perRow;
             size_t colsInRow = (row + 1 == depthRows) ? (count - row * perRow) : perRow;
 
-            float rowFrac = (depthRows <= 1) ? 0.55f : static_cast<float>(row) / static_cast<float>(depthRows - 1);
+            float rowFrac = (depthRows <= 1) ? 0.65f : static_cast<float>(row) / static_cast<float>(depthRows - 1);
             float wz = zBack + rowFrac * (zFront - zBack);
 
             // Stagger alternating rows so every back-row globe peeks cleanly between front-row globes!
@@ -539,11 +543,47 @@ void SnowGlobeIcons::ApplyDefaultShelfLayout()
         }
     };
 
+    auto layoutTreeOrnaments = [&](size_t startIdx, size_t count)
+    {
+        if (count == 0) return;
+        // Arrange neatly across the visible Christmas tree pine boughs (4-5 tiers)
+        size_t cols = (count <= 8) ? 2 : ((count <= 18) ? 3 : 4);
+        size_t rows = (count + cols - 1) / cols;
+        float r = (count <= 12) ? 0.056f : ((count <= 20) ? 0.048f : 0.042f);
+
+        for (size_t i = 0; i < count; ++i)
+        {
+            size_t row = i / cols;
+            size_t col = i % cols;
+            size_t colsInRow = (row + 1 == rows) ? (count - row * cols) : cols;
+
+            float ty = (rows <= 1) ? 1.15f : (1.76f - static_cast<float>(row) / static_cast<float>(rows - 1) * 1.42f);
+            // Taper slightly wider toward lower tree branches
+            float leftEdge  = 1.38f - (1.76f - ty) * 0.08f;
+            float rightEdge = 1.84f;
+            float stagger   = (row % 2 == 1) ? 0.06f : 0.0f;
+            float tx = (colsInRow <= 1)
+                ? (0.5f * (leftEdge + rightEdge))
+                : (leftEdge + stagger + static_cast<float>(col) / static_cast<float>(colsInRow - 1) * (rightEdge - leftEdge - stagger));
+
+            auto& item = m_items[startIdx + i];
+            item.wx = ClampF(tx, kTreeXMin + 0.06f, 1.86f);
+            item.wy = ClampF(ty, kTreeYMin + 0.08f, kTreeYMax - 0.08f);
+            item.wz = kTreeZ;
+            item.vx = item.vy = item.vz = 0.0f;
+            item.swayAngle = item.swayVel = 0.0f;
+            item.resting = true;
+            item.worldRadius = r;
+            item.shelfRow = 4;
+        }
+    };
+
     size_t idx = 0;
-    layoutSurface(idx, topCount,   kMantelY,    kMantelXMin, kMantelXMax, 0.29f, 0.48f, 0, 16, 3); idx += topCount;
+    layoutSurface(idx, topCount,   kMantelY,    kMantelXMin, kMantelXMax, 0.34f, 0.46f, 0, 14, 1); idx += topCount;
     layoutSurface(idx, botCount,   kHearthY,    kHearthXMin, kHearthXMax, 0.58f, 1.18f, 1, 22, 4); idx += botCount;
     layoutSurface(idx, leftCount,  kSideShelfY, kLeftXMin,   kLeftXMax,   0.25f, 0.44f, 2, 7,  3); idx += leftCount;
-    layoutSurface(idx, rightCount, kSideShelfY, kRightXMin,  kRightXMax,  0.25f, 0.44f, 3, 5,  3);
+    layoutSurface(idx, rightCount, kSideShelfY, kRightXMin,  kRightXMax,  0.25f, 0.44f, 3, 5,  3); idx += rightCount;
+    layoutTreeOrnaments(idx, treeCount);
 }
 
 void SnowGlobeIcons::LoadSavedLayout()
@@ -1367,17 +1407,22 @@ LRESULT SnowGlobeIcons::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
 
     case WM_LBUTTONUP:
     {
-        if (GetCapture() == hwnd)
-            ReleaseCapture();
-
         m_dragCurPt.x = static_cast<short>(LOWORD(lParam));
         m_dragCurPt.y = static_cast<short>(HIWORD(lParam));
 
-        if (m_isDragging && m_dragIndex >= 0 && m_dragIndex < static_cast<int>(m_items.size()))
-        {
-            auto& d = m_items[m_dragIndex];
+        int idx = m_dragIndex;
+        bool wasDragging = m_isDragging;
+        m_isDragging = false;
+        m_dragIndex = -1;
 
-            // Check both globe position AND current cursor ray on tree plane so hanging on the tree NEVER misses!
+        if (GetCapture() == hwnd)
+            ReleaseCapture();
+
+        if (wasDragging && idx >= 0 && idx < static_cast<int>(m_items.size()))
+        {
+            auto& d = m_items[idx];
+
+            // If it already morphed into a tree ornament OR cursor is over the tree, hang it on the tree!
             bool hangOnTree = (d.shelfRow == 4) || IsInTreeZone(d.wx, d.wy);
             float treeX = d.wx, treeY = d.wy;
             float ro[3], rd[3];
@@ -1400,7 +1445,6 @@ LRESULT SnowGlobeIcons::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
 
             if (hangOnTree)
             {
-                // Hang on the Christmas tree branch as a swaying glass ornament!
                 d.wx = ClampF(treeX, kTreeXMin, kTreeXMax);
                 d.wy = ClampF(treeY, kTreeYMin, kTreeYMax);
                 d.wz = kTreeZ;
@@ -1412,7 +1456,6 @@ LRESULT SnowGlobeIcons::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             }
             else
             {
-                // Release into gravity & surface landing physics
                 if (d.shelfRow == 4) d.shelfRow = 1;
                 d.vx = ClampF(d.vx, -2.8f, 2.8f);
                 d.vy = ClampF(d.vy, -2.5f, 2.2f);
@@ -1423,15 +1466,22 @@ LRESULT SnowGlobeIcons::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             m_gpuStatesDirty = true;
             m_overlayDirty = true;
         }
-        m_isDragging = false;
-        m_dragIndex = -1;
         return 0;
     }
 
     case WM_CAPTURECHANGED:
         if (m_isDragging && m_dragIndex >= 0 && m_dragIndex < static_cast<int>(m_items.size()))
         {
-            m_items[m_dragIndex].resting = false;
+            auto& d = m_items[m_dragIndex];
+            if (d.shelfRow == 4)
+            {
+                d.vx = d.vy = d.vz = 0.0f;
+                d.resting = true;
+            }
+            else
+            {
+                d.resting = false;
+            }
             m_needSaveAfterSettle = true;
         }
         m_isDragging = false;
