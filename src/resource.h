@@ -15,5 +15,8 @@
 #define IDC_DEFAULTS_BTN        1010
 #define IDC_RESOLUTION_COMBO    1011
 #define IDC_FPS_COMBO           1012
+#define IDC_BOX_FOLDERS_EDIT    1013
+#define IDC_BOX_APPS_EDIT       1014
+#define IDC_BOX_FILES_EDIT      1015
 
 #define IDI_MAIN                201

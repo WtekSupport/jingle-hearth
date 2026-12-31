@@ -45,6 +45,9 @@ struct GlobeItem
 struct GiftBox
 {
     std::wstring name;
+    int   category = 0;            // 0=Folders, 1=Apps, 2=Files
+    int   catSubIndex = 0;         // 0-based index within category (if split across multiple boxes)
+    int   catTotal = 1;            // total boxes in this category
     int   colorVariant = 0;        // 0=Crimson/Gold, 1=Emerald/Gold, 2=Blue/Silver, 3=Gold/Ruby
     float wx = 0.0f;
     float wy = 0.0f;
@@ -101,6 +104,7 @@ public:
 
     void SetGroupedInBoxes(bool grouped);
     bool IsGroupedInBoxes() const { return m_groupedInBoxes; }
+    void SetBoxNames(const wchar_t* folders, const wchar_t* apps, const wchar_t* files);
 
     void RefreshIcons();
     void ResetLayout();
@@ -164,6 +168,7 @@ private:
 
     std::vector<GlobeItem> m_items;
     std::vector<GiftBox> m_boxes;
+    std::wstring m_boxCategoryNames[3] = { L"Folders & System", L"Apps", L"Files & Media" };
     std::vector<SceneProp> m_props;
     std::vector<SnowGlobeRenderItem> m_gpuItems;
     std::vector<uint8_t> m_iconAtlasRGBA;

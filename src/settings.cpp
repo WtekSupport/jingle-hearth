@@ -2,6 +2,8 @@
 #include "resource.h"
 #include <commctrl.h>
 #include <cstdio>
+#include <cstdlib>
+#include <cwchar>
 
 static const wchar_t* kRegPath = L"Software\\Fireplace";
 
@@ -21,6 +23,26 @@ static DWORD ReadDword(HKEY hKey, const wchar_t* name, DWORD defVal)
 static void WriteDword(HKEY hKey, const wchar_t* name, DWORD val)
 {
     RegSetValueExW(hKey, name, 0, REG_DWORD, reinterpret_cast<const BYTE*>(&val), sizeof(DWORD));
+}
+
+static void ReadString(HKEY hKey, const wchar_t* name, wchar_t* dst, size_t dstCount, const wchar_t* defVal)
+{
+    wchar_t buf[64]{};
+    DWORD size = sizeof(buf);
+    DWORD type = 0;
+    if (RegQueryValueExW(hKey, name, nullptr, &type, reinterpret_cast<BYTE*>(buf), &size) == ERROR_SUCCESS &&
+        type == REG_SZ && buf[0] != L'\0')
+    {
+        wcsncpy_s(dst, dstCount, buf, _TRUNCATE);
+        return;
+    }
+    wcsncpy_s(dst, dstCount, defVal, _TRUNCATE);
+}
+
+static void WriteString(HKEY hKey, const wchar_t* name, const wchar_t* val)
+{
+    DWORD bytes = static_cast<DWORD>((wcslen(val) + 1) * sizeof(wchar_t));
+    RegSetValueExW(hKey, name, 0, REG_SZ, reinterpret_cast<const BYTE*>(val), bytes);
 }
 
 void LoadSettings(Settings& out)
@@ -59,6 +81,10 @@ void LoadSettings(Settings& out)
     out.clockEnabled = ReadDword(hKey, L"ClockEnabled", out.clockEnabled ? 1 : 0) != 0;
     out.wallpaperSoundEnabled = ReadDword(hKey, L"WallpaperSound", out.wallpaperSoundEnabled ? 1 : 0) != 0;
 
+    ReadString(hKey, L"BoxNameFolders", out.boxNameFolders, _countof(out.boxNameFolders), L"Folders & System");
+    ReadString(hKey, L"BoxNameApps",    out.boxNameApps,    _countof(out.boxNameApps),    L"Apps");
+    ReadString(hKey, L"BoxNameFiles",   out.boxNameFiles,   _countof(out.boxNameFiles),   L"Files & Media");
+
     RegCloseKey(hKey);
 }
 
@@ -78,6 +104,10 @@ void SaveSettings(const Settings& s)
     WriteDword(hKey, L"DecorEnabled", s.decorEnabled ? 1 : 0);
     WriteDword(hKey, L"ClockEnabled", s.clockEnabled ? 1 : 0);
     WriteDword(hKey, L"WallpaperSound", s.wallpaperSoundEnabled ? 1 : 0);
+
+    WriteString(hKey, L"BoxNameFolders", s.boxNameFolders);
+    WriteString(hKey, L"BoxNameApps",    s.boxNameApps);
+    WriteString(hKey, L"BoxNameFiles",   s.boxNameFiles);
 
     RegCloseKey(hKey);
 }
@@ -107,6 +137,10 @@ static void ApplySettingsToControls(HWND hDlg, const Settings& s)
     SendDlgItemMessageW(hDlg, IDC_FPS_COMBO, CB_SETCURSEL, static_cast<WPARAM>(s.fpsLimit), 0);
     SendDlgItemMessageW(hDlg, IDC_INTENSITY_COMBO, CB_SETCURSEL, static_cast<WPARAM>(s.intensity), 0);
     SendDlgItemMessageW(hDlg, IDC_MONITORS_COMBO, CB_SETCURSEL, static_cast<WPARAM>(s.otherMonitors), 0);
+
+    SetDlgItemTextW(hDlg, IDC_BOX_FOLDERS_EDIT, s.boxNameFolders);
+    SetDlgItemTextW(hDlg, IDC_BOX_APPS_EDIT,    s.boxNameApps);
+    SetDlgItemTextW(hDlg, IDC_BOX_FILES_EDIT,   s.boxNameFiles);
 
     CheckDlgButton(hDlg, IDC_DECOR_CHECK, s.decorEnabled ? BST_CHECKED : BST_UNCHECKED);
     CheckDlgButton(hDlg, IDC_CLOCK_CHECK, s.clockEnabled ? BST_CHECKED : BST_UNCHECKED);
@@ -156,6 +190,10 @@ static INT_PTR CALLBACK SettingsDlgProc(HWND hDlg, UINT msg, WPARAM wParam, LPAR
         SendMessageW(mCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Glow"));
         SendMessageW(mCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Black"));
 
+        SendDlgItemMessageW(hDlg, IDC_BOX_FOLDERS_EDIT, EM_SETLIMITTEXT, 63, 0);
+        SendDlgItemMessageW(hDlg, IDC_BOX_APPS_EDIT,    EM_SETLIMITTEXT, 63, 0);
+        SendDlgItemMessageW(hDlg, IDC_BOX_FILES_EDIT,   EM_SETLIMITTEXT, 63, 0);
+
         ApplySettingsToControls(hDlg, ctx->temp);
 #ifdef FIREPLACE_WALLPAPER
         SetWindowTextW(hDlg, L"Settings — Fireplace Wallpaper");
@@ -187,7 +225,11 @@ static INT_PTR CALLBACK SettingsDlgProc(HWND hDlg, UINT msg, WPARAM wParam, LPAR
         {
         case IDC_DEFAULTS_BTN:
             ctx->temp = Settings::Defaults();
-            ApplySettingsToControls(hDlg, ctx->temp);
+            SendDlgItemMessageW(hDlg, IDC_BOX_FOLDERS_EDIT, EM_SETLIMITTEXT, 63, 0);
+        SendDlgItemMessageW(hDlg, IDC_BOX_APPS_EDIT,    EM_SETLIMITTEXT, 63, 0);
+        SendDlgItemMessageW(hDlg, IDC_BOX_FILES_EDIT,   EM_SETLIMITTEXT, 63, 0);
+
+        ApplySettingsToControls(hDlg, ctx->temp);
             return TRUE;
 
         case IDOK:
@@ -214,6 +256,21 @@ static INT_PTR CALLBACK SettingsDlgProc(HWND hDlg, UINT msg, WPARAM wParam, LPAR
 
             ctx->temp.decorEnabled = IsDlgButtonChecked(hDlg, IDC_DECOR_CHECK) == BST_CHECKED;
             ctx->temp.clockEnabled = IsDlgButtonChecked(hDlg, IDC_CLOCK_CHECK) == BST_CHECKED;
+
+            auto readBoxName = [&](int ctrlId, wchar_t* dst, size_t dstCount, const wchar_t* fallback) {
+                wchar_t buf[64]{};
+                GetDlgItemTextW(hDlg, ctrlId, buf, static_cast<int>(_countof(buf)));
+                const wchar_t* p = buf;
+                while (*p == L' ' || *p == L'\t') ++p;
+                if (*p == L'\0')
+                    wcsncpy_s(dst, dstCount, fallback, _TRUNCATE);
+                else
+                    wcsncpy_s(dst, dstCount, p, _TRUNCATE);
+            };
+            readBoxName(IDC_BOX_FOLDERS_EDIT, ctx->temp.boxNameFolders, _countof(ctx->temp.boxNameFolders), L"Folders & System");
+            readBoxName(IDC_BOX_APPS_EDIT,    ctx->temp.boxNameApps,    _countof(ctx->temp.boxNameApps),    L"Apps");
+            readBoxName(IDC_BOX_FILES_EDIT,   ctx->temp.boxNameFiles,   _countof(ctx->temp.boxNameFiles),   L"Files & Media");
+
             EndDialog(hDlg, IDOK);
             return TRUE;
         }

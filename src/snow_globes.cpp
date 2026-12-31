@@ -666,15 +666,15 @@ void SnowGlobeIcons::InitSceneProps()
         m_props.push_back(std::move(p));
     };
 
-    addProp(0, L"\u0417\u0432\u0435\u0437\u0434\u0430", def.star,  0.162f, 0.16f, 0.09f, 0); // Звезда
-    addProp(1, L"\u0417\u0430\u044F\u0446",             def.bunny, 0.165f, 0.15f, 0.09f, 0); // Заяц
-    addProp(2, L"\u0427\u0430\u0441\u044B",             def.clock, 0.240f, 0.22f, 0.14f, 1); // Часы
+    addProp(0, L"Star",   def.star,  0.162f, 0.16f, 0.09f, 0);
+    addProp(1, L"Bunny",  def.bunny, 0.165f, 0.15f, 0.09f, 0);
+    addProp(2, L"Clock",  def.clock, 0.240f, 0.22f, 0.14f, 1);
 
     static const float kCandleH[6] = { 0.145f, 0.095f, 0.115f, 0.155f, 0.105f, 0.080f };
     for (int i = 0; i < 6; ++i)
     {
         int row = (i < 4) ? 0 : 1;
-        addProp(3 + i, L"\u0421\u0432\u0435\u0447\u0430", def.candles[i], kCandleH[i], 0.095f, 0.045f, row); // Свеча
+        addProp(3 + i, L"Candle", def.candles[i], kCandleH[i], 0.095f, 0.045f, row);
     }
 }
 
@@ -694,6 +694,28 @@ void SnowGlobeIcons::SyncPropsToRenderer()
     m_renderer->SetScenePropPositions(pos);
 }
 
+void SnowGlobeIcons::SetBoxNames(const wchar_t* folders, const wchar_t* apps, const wchar_t* files)
+{
+    m_boxCategoryNames[0] = (folders && folders[0]) ? folders : L"Folders & System";
+    m_boxCategoryNames[1] = (apps && apps[0])       ? apps    : L"Apps";
+    m_boxCategoryNames[2] = (files && files[0])     ? files   : L"Files & Media";
+
+    for (auto& box : m_boxes)
+    {
+        int c = std::max(0, std::min(2, box.category));
+        if (box.catTotal <= 1)
+            box.name = m_boxCategoryNames[c];
+        else
+            box.name = m_boxCategoryNames[c] + L" " + std::to_wstring(box.catSubIndex + 1);
+    }
+
+    if (m_enabled && m_hwnd)
+    {
+        m_overlayDirty = true;
+        RenderHitAndTooltipOverlay();
+    }
+}
+
 void SnowGlobeIcons::BuildGiftBoxes()
 {
     m_boxes.clear();
@@ -708,7 +730,6 @@ void SnowGlobeIcons::BuildGiftBoxes()
         cats[c].push_back(i);
     }
 
-    const wchar_t* kBaseNames[3] = { L"Folders & System", L"Apps", L"Files & Media" };
     const int kColors[3]         = { 1, 0, 2 }; // Emerald, Crimson, Royal Blue
     constexpr size_t kMaxPerBox  = 12;
 
@@ -722,10 +743,13 @@ void SnowGlobeIcons::BuildGiftBoxes()
         for (size_t b = 0; b < numBoxes; ++b)
         {
             GiftBox box;
+            box.category = c;
+            box.catSubIndex = static_cast<int>(b);
+            box.catTotal = static_cast<int>(numBoxes);
             if (numBoxes == 1)
-                box.name = kBaseNames[c];
+                box.name = m_boxCategoryNames[c];
             else
-                box.name = std::wstring(kBaseNames[c]) + L" " + std::to_wstring(b + 1);
+                box.name = m_boxCategoryNames[c] + L" " + std::to_wstring(b + 1);
             box.colorVariant = (kColors[c] + static_cast<int>(b)) % 4;
             box.worldRadius = 0.082f;
             int boxIdx = static_cast<int>(m_boxes.size());
@@ -1891,12 +1915,6 @@ void SnowGlobeIcons::RenderHitAndTooltipOverlay()
                 for (const auto& it : m_items) if (it.boxIndex == m_hoverBox) ++cnt;
                 labelText = b.name + L" (" + std::to_wstring(cnt) + L")";
                 cx = b.screenCx; baseY = b.screenBaseY; topY = b.screenCy - b.screenRadius; shelfRow = b.shelfRow;
-            }
-            else if (m_hoverProp >= 0 && m_hoverProp < static_cast<int>(m_props.size()))
-            {
-                const auto& pr = m_props[m_hoverProp];
-                labelText = pr.name;
-                cx = pr.screenCx; baseY = pr.screenBaseY; topY = pr.screenCy - pr.screenRadius; shelfRow = pr.shelfRow;
             }
             else
             {

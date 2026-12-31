@@ -64,6 +64,9 @@ struct Settings
     bool decorEnabled = true;
     bool clockEnabled = false;
     bool wallpaperSoundEnabled = false;
+    wchar_t boxNameFolders[64] = L"Folders & System";
+    wchar_t boxNameApps[64]    = L"Apps";
+    wchar_t boxNameFiles[64]   = L"Files & Media";
 
     static Settings Defaults() { return Settings{}; }
 };

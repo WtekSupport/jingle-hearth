@@ -418,6 +418,7 @@ namespace
             {
                 if (ShowSettingsDialog(g_app.hInst, hwnd, g_app.settings))
                 {
+                    g_app.snowGlobes.SetBoxNames(g_app.settings.boxNameFolders, g_app.settings.boxNameApps, g_app.settings.boxNameFiles);
                     InitRenderer();
                     RestartAudioWithSettings();
                 }
@@ -431,6 +432,7 @@ namespace
             case IDM_SETTINGS:
                 if (ShowSettingsDialog(g_app.hInst, hwnd, g_app.settings))
                 {
+                    g_app.snowGlobes.SetBoxNames(g_app.settings.boxNameFolders, g_app.settings.boxNameApps, g_app.settings.boxNameFiles);
                     InitRenderer();
                     RestartAudioWithSettings();
                 }
@@ -537,6 +539,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR lpCmdLine, int)
 
     AddTrayIcon(g_app.msgHwnd);
     CreateWallpaperWindows();
+    g_app.snowGlobes.SetBoxNames(g_app.settings.boxNameFolders, g_app.settings.boxNameApps, g_app.settings.boxNameFiles);
     if (!g_app.monitors.empty())
         g_app.snowGlobes.Initialize(hInst, g_app.monitors[0].rect, &g_app.renderer);
     SyncAudioState();
