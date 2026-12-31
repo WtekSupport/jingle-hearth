@@ -8,10 +8,10 @@ struct GlobeData
     float  seed;        // Per-globe hash seed
     float  hoverAmt;    // 0..1.5 hover/shake state
     float  selectAmt;   // 0..1 selected state
-    float  ornamentAmt; // 0 = standing snow globe, 1 = hanging Christmas tree bauble
-    float  swayAngle;   // Pendulum sway angle in radians when hanging on tree
-    float  pad0;
-    float  pad1;
+    float  ornamentAmt; // 0 = standing snow globe, 1 = hanging tree bauble, 2 = 3D gift box
+    float  swayAngle;   // Pendulum sway angle (tree ornament)
+    float  pad0;        // Gift box color variant (0..3)
+    float  pad1;        // Gift box open amount (0..1)
 };
 
 StructuredBuffer<GlobeData> tGlobes     : register(t5);
@@ -54,14 +54,18 @@ GlobeVSOut VSGlobes(uint vid : SV_VertexID, uint iid : SV_InstanceID)
     };
     float2 c = corners[vid];
 
-    // Bounding billboard centered around the globe + pedestal (or hanging cap + string)
+    // Bounding billboard centered around the globe, ornament, or 3D gift box
     float r = g.radius;
-    float lift = g.hoverAmt * (r * 0.22) * (1.0 - g.ornamentAmt);
-    float3 center = (g.ornamentAmt > 0.5)
+    bool isBox = (g.ornamentAmt > 1.5);
+    bool isOrn = (!isBox && g.ornamentAmt > 0.5);
+    float lift = g.hoverAmt * (r * 0.22) * (isOrn ? 0.0 : 1.0);
+    float3 center = isOrn
         ? (g.basePos + float3(sin(g.swayAngle) * r * 0.35, r * 0.22, 0.0))
-        : (g.basePos + float3(0.0, r * 1.15 + lift, 0.0));
-    float halfW = r * 1.75;
-    float halfH = r * 1.95;
+        : (isBox
+            ? (g.basePos + float3(0.0, r * 1.15 + lift, 0.0))
+            : (g.basePos + float3(0.0, r * 1.15 + lift, 0.0)));
+    float halfW = isBox ? (r * 2.15) : (r * 1.75);
+    float halfH = isBox ? (r * 2.25) : (r * 1.95);
 
     float3 wp = center + gCameraRight * (c.x * halfW) + gCameraUp * (c.y * halfH);
     o.pos = ProjectWorld(wp);
@@ -135,12 +139,10 @@ float sdPedestal(float3 lp, float r, out int matId)
 float3 CalcPedestalNormal(float3 lp, float r)
 {
     int m;
-    float e = r * 0.015;
-    float3 n = float3(
-        sdPedestal(lp + float3(e, 0, 0), r, m) - sdPedestal(lp - float3(e, 0, 0), r, m),
-        sdPedestal(lp + float3(0, e, 0), r, m) - sdPedestal(lp - float3(0, e, 0), r, m),
-        sdPedestal(lp + float3(0, 0, e), r, m) - sdPedestal(lp - float3(0, 0, e), r, m)
-    );
+    float e = r * 0.014;
+    static const float3 kD[4] = { float3(1,-1,-1), float3(-1,-1,1), float3(-1,1,-1), float3(1,1,1) };
+    float3 n = 0;
+    [unroll] for (int i = 0; i < 4; ++i) n += kD[i] * sdPedestal(lp + kD[i] * e, r, m);
     return normalize(n);
 }
 
@@ -172,11 +174,80 @@ float3 CalcOrnamentCapNormal(float3 lp, float r)
 {
     int m;
     float e = r * 0.012;
-    float3 n = float3(
-        sdOrnamentCap(lp + float3(e, 0, 0), r, m) - sdOrnamentCap(lp - float3(e, 0, 0), r, m),
-        sdOrnamentCap(lp + float3(0, e, 0), r, m) - sdOrnamentCap(lp - float3(0, e, 0), r, m),
-        sdOrnamentCap(lp + float3(0, 0, e), r, m) - sdOrnamentCap(lp - float3(0, 0, e), r, m)
+    static const float3 kD[4] = { float3(1,-1,-1), float3(-1,-1,1), float3(-1,1,-1), float3(1,1,1) };
+    float3 n = 0;
+    [unroll] for (int i = 0; i < 4; ++i) n += kD[i] * sdOrnamentCap(lp + kD[i] * e, r, m);
+    return normalize(n);
+}
+
+// 3D Wrapped Christmas Gift Box SDF with animated lifting/tilting lid (local to basePos)
+float sdGiftBox3D(float3 lp, float r, float openAmt, out int matId)
+{
+    // Slight festive yaw rotation so we see two 3D faces of the box!
+    float yaw = 0.24;
+    float cy = cos(yaw), sy = sin(yaw);
+    float3 p = float3(cy * lp.x - sy * lp.z, lp.y, sy * lp.x + cy * lp.z);
+
+    float3 sz = float3(r * 1.08, r * 0.86, r * 0.96);
+    float3 bp = p - float3(0.0, sz.y, 0.0);
+
+    // Box body + hollow warm interior when lid opens
+    float dBody = sdRoundBox(bp, sz, r * 0.06);
+    if (openAmt > 0.02)
+    {
+        float dHollow = sdBox(bp - float3(0.0, sz.y * 0.25, 0.0), float3(sz.x * 0.82, sz.y * 0.95, sz.z * 0.82));
+        dBody = max(dBody, -dHollow);
+    }
+
+    // Crossed vertical satin ribbons on box body
+    float rw = sz.x * 0.19;
+    float dRibBody = min(
+        sdRoundBox(bp, float3(rw, sz.y * 0.98, sz.z + r * 0.03), r * 0.02),
+        sdRoundBox(bp, float3(sz.x + r * 0.03, sz.y * 0.98, rw), r * 0.02)
     );
+
+    // Lid + top ribbon bow (lifts & tilts backward smoothly as openAmt goes 0 -> 1!)
+    float3 lidPivot = float3(0.0, sz.y * 1.78, -sz.z * 0.95);
+    float3 q = p - lidPivot;
+    float tilt = openAmt * 0.95; // ~55 deg open tilt
+    float ct = cos(tilt), st = sin(tilt);
+    q.yz = float2(ct * q.y - st * q.z, st * q.y + ct * q.z);
+    q += lidPivot;
+    q.y -= openAmt * r * 0.12;
+
+    float3 lidCenter = float3(0.0, sz.y * 1.76, 0.0);
+    float3 lq = q - lidCenter;
+    float dLid = sdRoundBox(lq, float3(sz.x + r * 0.07, sz.y * 0.25, sz.z + r * 0.07), r * 0.05);
+
+    float dLidRib = min(
+        sdRoundBox(lq, float3(rw * 1.05, sz.y * 0.28, sz.z + r * 0.09), r * 0.02),
+        sdRoundBox(lq, float3(sz.x + r * 0.09, sz.y * 0.28, rw * 1.05), r * 0.02)
+    );
+
+    // Sculpted ribbon bow on top of the lid
+    float3 bowP = lq - float3(0.0, sz.y * 0.34, 0.0);
+    float2 tq = float2(length(float2(abs(bowP.x) - rw * 1.15, bowP.y * 1.25)) - rw * 0.88, bowP.z);
+    float dBow = min(length(tq) - r * 0.065, length(bowP) - rw * 0.55);
+
+    float dPaper = min(dBody, dLid);
+    float dRibbon = min(min(dRibBody, dLidRib), dBow);
+
+    if (dRibbon < dPaper)
+    {
+        matId = 1; // satin ribbon
+        return dRibbon;
+    }
+    matId = 0; // wrapping paper
+    return dPaper;
+}
+
+float3 CalcGiftBoxNormal(float3 lp, float r, float openAmt)
+{
+    int m;
+    float e = r * 0.014;
+    static const float3 kD[4] = { float3(1,-1,-1), float3(-1,-1,1), float3(-1,1,-1), float3(1,1,1) };
+    float3 n = 0;
+    [unroll] for (int i = 0; i < 4; ++i) n += kD[i] * sdGiftBox3D(lp + kD[i] * e, r, openAmt, m);
     return normalize(n);
 }
 
@@ -186,7 +257,8 @@ float4 PSGlobes(GlobeVSOut input) : SV_Target0
     float r = g.radius;
     if (r <= 0.0001) discard;
 
-    bool isOrnament = (g.ornamentAmt > 0.5);
+    bool isBox      = (g.ornamentAmt > 1.5);
+    bool isOrnament = (!isBox && g.ornamentAmt > 0.5);
 
     float2 uv = input.pos.xy * gInvResolution;
     float2 ndc = uv * 2.0 - 1.0;
@@ -195,6 +267,105 @@ float4 PSGlobes(GlobeVSOut input) : SV_Target0
     float3 ro = gCameraPos;
     float3 rd = normalize(gCameraFwd + ndc.x * gAspect * gFovScale * gCameraRight + ndc.y * gFovScale * gCameraUp);
     float sceneDepth = tSceneDepth.SampleLevel(sLinearClamp, uv, 0) * 12.0;
+
+    // ------------------------------------------------------------
+    // MODE 2: 3D Wrapped Christmas Gift Box (for grouped icon folders!)
+    // ------------------------------------------------------------
+    if (isBox)
+    {
+        float openAmt = saturate(g.pad1);
+        float lift = g.hoverAmt * (r * 0.14);
+        float3 boxBase = g.basePos + float3(0.0, lift, 0.0);
+        float4 boxOut = float4(0, 0, 0, 0);
+
+        // Grounded contact shadow on the shelf under the gift box
+        if (abs(rd.y) > 0.001)
+        {
+            float tPlane = (g.basePos.y - ro.y) / rd.y;
+            if (tPlane > 0.05 && tPlane < sceneDepth + 0.08)
+            {
+                float3 hp = ro + rd * tPlane;
+                float dist = length(hp.xz - g.basePos.xz);
+                if (dist < r * 1.95)
+                {
+                    float dn = max(dist / (r * 1.25), 0.0);
+                    float sh = exp(-dn * dn * 1.1) * 0.78;
+                    boxOut = float4(0.0, 0.0, 0.0, sh);
+                }
+            }
+        }
+
+        // Raymarch 3D gift box (24 steps, 4-tap tetrahedron normal)
+        float tb0, tb1;
+        if (IntersectSphere(ro, rd, boxBase + float3(0, r * 1.15, 0), r * 2.05, tb0, tb1))
+        {
+            float t = max(tb0, 0.05);
+            int bMat = 0;
+            [loop]
+            for (int s = 0; s < 24; ++s)
+            {
+                float3 p = ro + rd * t;
+                float d = sdGiftBox3D(p - boxBase, r, openAmt, bMat);
+                if (d < r * 0.008)
+                {
+                    if (t < sceneDepth + 0.06)
+                    {
+                        float3 n = CalcGiftBoxNormal(p - boxBase, r, openAmt);
+                        float3 v = -rd;
+
+                        uint variant = uint(max(0.0, g.pad0 + 0.5)) & 3u;
+                        float3 paperCol = float3(0.46, 0.032, 0.042); // Crimson
+                        float3 ribCol   = float3(0.90, 0.68, 0.22);   // Gold
+                        if (variant == 1u)      { paperCol = float3(0.035, 0.19, 0.075); ribCol = float3(0.90, 0.68, 0.22); }
+                        else if (variant == 2u) { paperCol = float3(0.052, 0.12, 0.34);  ribCol = float3(0.84, 0.86, 0.92); }
+                        else if (variant == 3u) { paperCol = float3(0.42, 0.26, 0.07);   ribCol = float3(0.62, 0.04, 0.05); }
+
+                        float grain = ValueNoise3D(p * 44.0);
+                        float3 albedo = (bMat == 1) ? ribCol : (paperCol * (0.86 + 0.28 * grain));
+                        float rough   = (bMat == 1) ? 0.22 : 0.62;
+                        float metal   = (bMat == 1) ? 0.85 : 0.06;
+
+                        float3 lVec = gLightPos - p;
+                        float lDist = length(lVec);
+                        float3 lDir = lVec / max(lDist, 0.001);
+                        float atten = gLightIntensity / (0.28 + lDist * lDist * 0.85);
+                        float3 lit = GlobePBR(n, v, lDir, albedo, rough, metal, gLightColor * atten * 3.2);
+
+                        // Silky grazing sheen on satin ribbons matching the scene's velvet bow
+                        if (bMat == 1)
+                        {
+                            float sheen = pow(max(1e-4, 1.0 - max(dot(n, v), 0.0)), 2.2);
+                            lit += ribCol * sheen * gLightIntensity * 0.22;
+                        }
+
+                        float3 fillDir = normalize(float3(-0.35, 0.85, 0.48));
+                        lit += GlobePBR(n, v, fillDir, albedo, rough, metal, float3(0.28, 0.32, 0.44));
+                        lit += albedo * float3(0.07, 0.07, 0.09);
+
+                        if (openAmt > 0.02)
+                        {
+                            float innerMask = smoothstep(r * 0.6, r * 1.6, p.y - boxBase.y);
+                            lit += float3(1.0, 0.72, 0.26) * openAmt * (0.35 + 0.65 * innerMask);
+                        }
+
+                        if (g.hoverAmt > 0.01 || g.selectAmt > 0.01)
+                        {
+                            float rim = pow(max(1e-4, 1.0 - max(dot(n, v), 0.0)), 2.2);
+                            lit += float3(1.0, 0.78, 0.32) * rim * max(g.hoverAmt, g.selectAmt * 0.8) * 1.45;
+                        }
+
+                        boxOut = float4(lit, 1.0);
+                    }
+                    break;
+                }
+                t += max(d, r * 0.016);
+                if (t > tb1) break;
+            }
+        }
+
+        if (boxOut.a < 0.01) discard;
+        return boxOut;
+    }
 
     float lift = isOrnament ? 0.0 : (g.hoverAmt * (r * 0.20));
     float3 basePos = g.basePos;
@@ -218,12 +389,13 @@ float4 PSGlobes(GlobeVSOut input) : SV_Target0
             float dist = length(dXZ);
             if (dist < r * 1.65)
             {
-                float sh = exp(-pow(max(dist, 0.0) / (r * 0.92), 2.1)) * 0.72;
+                float dn = max(dist / (r * 0.92), 0.0);
+                float sh = exp(-dn * dn * 1.05) * 0.72;
 
                 float2 fromFire = normalize(basePos.xz - gLightPos.xz + float2(1e-4, 1e-4));
                 float2 caustCenter = fromFire * (r * 0.55);
-                float cDist = length(dXZ - caustCenter);
-                float caustic = exp(-pow(max(cDist, 0.0) / (r * 0.52), 2.0)) * 0.34 * gLightIntensity;
+                float cn = max(length(dXZ - caustCenter) / (r * 0.52), 0.0);
+                float caustic = exp(-cn * cn) * 0.34 * gLightIntensity;
                 float3 caustCol = gLightColor * caustic;
 
                 outCol = float4(caustCol, sh);
@@ -423,11 +595,11 @@ float4 PSGlobes(GlobeVSOut input) : SV_Target0
                 }
             }
 
-            // C) 3D Swirling Snowflakes orbiting inside the sphere (swirl faster on hover!)
+            // C) 3D Swirling Snowflakes orbiting inside the sphere (10 crisp flakes, faster on hover!)
             float swirlSpeed = 0.35 + g.hoverAmt * 1.65;
             float snowAccum = 0.0;
             [loop]
-            for (int f = 0; f < 14; ++f)
+            for (int f = 0; f < 10; ++f)
             {
                 float fi = float(f) + g.seed * 31.7;
                 float ang = Hash11(fi * 1.37) * 6.2831853 + gTime * swirlSpeed * (0.45 + 0.55 * Hash11(fi * 2.13));
@@ -435,19 +607,18 @@ float4 PSGlobes(GlobeVSOut input) : SV_Target0
                 float fallSpd = 0.22 + 0.30 * Hash11(fi * 4.19);
                 float fy = 0.72 - frac(Hash11(fi * 5.03) + gTime * fallSpd) * 1.28;
                 float3 flakePos = sphereC + float3(cos(ang) * radF, fy * r, sin(ang) * radF);
-                // Distance from refracted ray to 3D snowflake point
                 float proj = dot(flakePos - pIn, rdRefr);
                 if (proj > 0.0 && proj < r * 2.0)
                 {
                     float3 closest = pIn + rdRefr * proj;
                     float d2 = dot(flakePos - closest, flakePos - closest);
-                    float fRad = r * (0.022 + 0.020 * Hash11(fi * 6.11));
+                    float fRad = r * (0.024 + 0.020 * Hash11(fi * 6.11));
                     snowAccum += exp(-d2 / (fRad * fRad));
                 }
             }
             float3 flakeCol = float3(0.95, 0.92, 0.88) + gLightColor * fireAtten * 0.65;
-            interior += flakeCol * saturate(snowAccum) * 0.78;
-            interiorAlpha = saturate(interiorAlpha + saturate(snowAccum) * 0.35);
+            interior += flakeCol * saturate(snowAccum) * 0.86;
+            interiorAlpha = saturate(interiorAlpha + saturate(snowAccum) * 0.38);
 
             // --- Exterior Glass Reflections & Specular Glints ---
             float3 R = reflect(rd, N);

@@ -17,10 +17,11 @@ namespace
     constexpr UINT IDM_PAUSE         = 4002;
     constexpr UINT IDM_AUTOSTART     = 4003;
     constexpr UINT IDM_SNOW_GLOBES   = 4004;
-    constexpr UINT IDM_REFRESH_ICONS = 4005;
-    constexpr UINT IDM_RESET_LAYOUT  = 4006;
-    constexpr UINT IDM_SOUND         = 4007;
-    constexpr UINT IDM_EXIT          = 4008;
+    constexpr UINT IDM_GROUP_BOXES   = 4005;
+    constexpr UINT IDM_REFRESH_ICONS = 4006;
+    constexpr UINT IDM_RESET_LAYOUT  = 4007;
+    constexpr UINT IDM_SOUND         = 4008;
+    constexpr UINT IDM_EXIT          = 4009;
 
     const wchar_t* kRunKeyPath       = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
     const wchar_t* kRunValueName     = L"FireplaceWallpaper";
@@ -238,6 +239,7 @@ namespace
         AppendMenuW(menu, MF_STRING, IDM_SETTINGS, L"Settings...");
         AppendMenuW(menu, MF_STRING | (g_app.settings.wallpaperSoundEnabled ? MF_CHECKED : 0), IDM_SOUND, L"Sound");
         AppendMenuW(menu, MF_STRING | (g_app.snowGlobes.IsEnabled() ? MF_CHECKED : 0), IDM_SNOW_GLOBES, L"Snow Globe Icons");
+        AppendMenuW(menu, MF_STRING | (g_app.snowGlobes.IsGroupedInBoxes() ? MF_CHECKED : 0), IDM_GROUP_BOXES, L"Group in Gift Boxes");
         AppendMenuW(menu, MF_STRING, IDM_REFRESH_ICONS, L"Refresh Icons");
         AppendMenuW(menu, MF_STRING, IDM_RESET_LAYOUT, L"Reset Globe Layout");
         AppendMenuW(menu, MF_STRING | (g_app.paused ? MF_CHECKED : 0), IDM_PAUSE, L"Pause");
@@ -279,6 +281,31 @@ namespace
             DestroyIcon(g_app.nid.hIcon);
             g_app.nid.hIcon = nullptr;
         }
+    }
+
+    bool IsDesktopCoveredByMaximizedWindow()
+    {
+        if (g_app.monitors.empty()) return false;
+        HWND fg = GetForegroundWindow();
+        if (!fg || !IsWindowVisible(fg) || IsIconic(fg)) return false;
+
+        wchar_t cls[64]{};
+        GetClassNameW(fg, cls, 64);
+        if (wcscmp(cls, L"Progman") == 0 || wcscmp(cls, L"WorkerW") == 0 ||
+            wcscmp(cls, L"Shell_TrayWnd") == 0 || wcscmp(cls, L"FireplaceSnowGlobeOverlayClass") == 0)
+            return false;
+
+        RECT wr{};
+        if (!GetWindowRect(fg, &wr)) return false;
+        const RECT& mr = g_app.monitors[0].rect;
+        int mw = mr.right - mr.left;
+        int mh = mr.bottom - mr.top;
+        if (mw <= 0 || mh <= 0) return false;
+
+        int ix = std::max(0L, std::min(wr.right, mr.right) - std::max(wr.left, mr.left));
+        int iy = std::max(0L, std::min(wr.bottom, mr.bottom) - std::max(wr.top, mr.top));
+        // If a foreground app covers >= 94% of the primary monitor, auto-pause GPU rendering!
+        return (static_cast<double>(ix) * static_cast<double>(iy)) >= (static_cast<double>(mw) * static_cast<double>(mh) * 0.94);
     }
 
     LRESULT CALLBACK WallpaperWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
@@ -327,6 +354,10 @@ namespace
 
             case IDM_SNOW_GLOBES:
                 g_app.snowGlobes.SetEnabled(!g_app.snowGlobes.IsEnabled());
+                return 0;
+
+            case IDM_GROUP_BOXES:
+                g_app.snowGlobes.SetGroupedInBoxes(!g_app.snowGlobes.IsGroupedInBoxes());
                 return 0;
 
             case IDM_REFRESH_ICONS:
@@ -427,9 +458,9 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int)
         }
         if (g_app.shouldExit) break;
 
-        if (g_app.paused || !g_app.renderer.IsDeviceOk())
+        if (g_app.paused || !g_app.renderer.IsDeviceOk() || IsDesktopCoveredByMaximizedWindow())
         {
-            Sleep(100);
+            Sleep(120);
             QueryPerformanceCounter(&last);
             continue;
         }

@@ -12,16 +12,19 @@ struct GlobeItem
     LPITEMIDLIST pidl = nullptr;   // Absolute PIDL relative to Desktop (owned)
     HICON icon = nullptr;          // Shell icon handle (owned)
 
-    // True 3D world-space placement on physical shelf surfaces
+    // -1 = loose 3D globe/ornament in the scene; >= 0 = stored inside m_boxes[boxIndex]
+    int   boxIndex = -1;
+
+    // True 3D world-space placement on physical shelf surfaces or Christmas tree
     float wx = 0.0f;
-    float wy = 0.0f;               // Exact shelf top Y (1.562 mantel, 0.022 hearth)
+    float wy = 0.0f;               // Exact shelf top Y (1.442 mantel, 0.022 hearth, 0.822 side)
     float wz = 0.0f;               // Depth on shelf
     float vx = 0.0f;               // 3D velocity (m/s)
     float vy = 0.0f;
     float vz = 0.0f;
     bool  resting = true;
-    float worldRadius = 0.060f;
-    int   shelfRow = 0;            // 0 = mantel (top), 1 = hearth (bottom)
+    float worldRadius = 0.056f;
+    int   shelfRow = 0;            // 0=mantel, 1=hearth, 2=left, 3=right, 4=tree ornament
     unsigned int seed = 0;
     UINT  iconIndex = 0;
 
@@ -39,6 +42,29 @@ struct GlobeItem
     float swayVel = 0.0f;
 };
 
+struct GiftBox
+{
+    std::wstring name;
+    int   colorVariant = 0;        // 0=Crimson/Gold, 1=Emerald/Gold, 2=Blue/Silver, 3=Gold/Ruby
+    float wx = 0.0f;
+    float wy = 0.0f;
+    float wz = 0.0f;
+    float vx = 0.0f;
+    float vy = 0.0f;
+    float vz = 0.0f;
+    bool  resting = true;
+    float worldRadius = 0.082f;
+    int   shelfRow = 1;            // 0=mantel, 1=hearth, 2=left, 3=right
+
+    float screenCx = 0.0f;
+    float screenCy = 0.0f;
+    float screenRadius = 38.0f;
+    float screenBaseY = 0.0f;
+
+    float hoverAmt = 0.0f;
+    float openAmt = 0.0f;          // 0 = closed, 1 = lid open
+};
+
 class SnowGlobeIcons
 {
 public:
@@ -50,6 +76,9 @@ public:
 
     void SetEnabled(bool enabled);
     bool IsEnabled() const { return m_enabled; }
+
+    void SetGroupedInBoxes(bool grouped);
+    bool IsGroupedInBoxes() const { return m_groupedInBoxes; }
 
     void RefreshIcons();
     void ResetLayout();
@@ -68,15 +97,20 @@ private:
 
     void ClearItems();
     void EnumerateDesktopItems();
+    void BuildGiftBoxes();
     void ApplyDefaultShelfLayout();
     void LoadSavedLayout();
     void SaveLayout() const;
     void BuildGPUData();
     void RefreshGPUOrderAndUpload();
     void UpdateProjections();
+    void ClampToVisibleScreen(float& wx, float& wy, float wz, float marginWorld) const;
     void StepPhysics(float dt);
     void RenderHitAndTooltipOverlay();
-    int  HitTest(int x, int y) const;
+    int  HitTestGlobe(int x, int y) const;
+    int  HitTestBox(int x, int y) const;
+    int  HitTestPanelItem(int x, int y, bool& outHitClose, bool& outInsidePanel) const;
+    void ComputeOpenPanelGeometry();
     void LaunchItem(int index);
     void KeepAboveDesktop();
 
@@ -92,6 +126,7 @@ private:
     bool m_hidOriginal = false;
     bool m_wasListViewVisible = true;
     bool m_enabled = true;
+    bool m_groupedInBoxes = true;
     bool m_comInit = false;
     ULONG_PTR m_gdipToken = 0;
 
@@ -100,13 +135,27 @@ private:
     int m_height = 1080;
 
     std::vector<GlobeItem> m_items;
+    std::vector<GiftBox> m_boxes;
     std::vector<SnowGlobeRenderItem> m_gpuItems;
     std::vector<uint8_t> m_iconAtlasRGBA;
     UINT m_iconSize = 64;
     UINT m_iconCount = 0;
 
-    int   m_hoverIndex = -1;
-    int   m_selectedIndex = -1;
+    // Hover / selection / open box panel state
+    int   m_hoverGlobe = -1;
+    int   m_selectedGlobe = -1;
+    int   m_hoverBox = -1;
+    int   m_openBoxIndex = -1;
+    int   m_hoverPanelItem = -1;
+    int   m_selectedPanelItem = -1;
+    RECT  m_panelRect{};
+    RECT  m_panelCloseRect{};
+    struct PanelTile { int itemIndex; RECT rect; };
+    std::vector<PanelTile> m_panelTiles;
+
+    // Drag state (can drag a loose globe, a gift box, or pull an icon out of an open box!)
+    enum class DragKind { None, Globe, Box, PanelIcon };
+    DragKind m_dragKind = DragKind::None;
     int   m_dragIndex = -1;
     bool  m_isDragging = false;
     POINT m_dragStartPt{};

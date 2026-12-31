@@ -714,29 +714,29 @@ float CalcSoftShadow(float3 ro, float3 rd, float maxT)
     float t = 0.03;
     int m;
     [loop]
-    for (int i = 0; i < 18; ++i)
+    for (int i = 0; i < 12; ++i)
     {
         float h = MapScene(ro + rd * t, m).x;
         res = min(res, 6.0 * h / t);
-        t += clamp(h, 0.02, 0.14);
+        t += clamp(h, 0.025, 0.18);
         if (res < 0.02 || t > maxT) break;
     }
     return clamp(res, 0.08, 1.0);
 }
 
-// 5-tap SDF ambient occlusion for grounded contact shadows
+// 4-tap SDF ambient occlusion for grounded contact shadows
 float CalcAO(float3 p, float3 n)
 {
     float occ = 0.0;
     float sca = 1.0;
     int m;
     [loop]
-    for (int i = 0; i < 5; ++i)
+    for (int i = 0; i < 4; ++i)
     {
-        float h = 0.015 + 0.045 * float(i);
+        float h = 0.018 + 0.055 * float(i);
         float d = MapScene(p + n * h, m).x;
         occ += (h - d) * sca;
-        sca *= 0.72;
+        sca *= 0.70;
     }
     return clamp(1.0 - 2.4 * occ, 0.18, 1.0);
 }
@@ -880,16 +880,16 @@ SceneOut PSScene(VSOut input)
     int mat = MAT_NONE;
     bool hit = false;
     [loop]
-    for (int i = 0; i < 96; ++i)
+    for (int i = 0; i < 72; ++i)
     {
         float3 p = ro + rd * t;
         float2 res = MapScene(p, mat);
-        if (res.x < 0.0022)
+        if (res.x < 0.0018 * (1.0 + t * 0.30))
         {
             hit = true;
             break;
         }
-        t += res.x * 0.90;
+        t += res.x * 0.95;
         if (t > maxT) break;
     }
 
