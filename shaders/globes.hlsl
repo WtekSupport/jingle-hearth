@@ -2,12 +2,16 @@
 
 struct GlobeData
 {
-    float3 basePos;     // World-space contact point on shelf (mantel or hearth)
+    float3 basePos;     // World-space contact point on shelf, or sphere center when hanging on tree
     float  radius;      // 3D sphere radius in world units
     uint   iconIndex;   // Slice index in tGlobeIcons
     float  seed;        // Per-globe hash seed
-    float  hoverAmt;    // 0..1 hover state
+    float  hoverAmt;    // 0..1.5 hover/shake state
     float  selectAmt;   // 0..1 selected state
+    float  ornamentAmt; // 0 = standing snow globe, 1 = hanging Christmas tree bauble
+    float  swayAngle;   // Pendulum sway angle in radians when hanging on tree
+    float  pad0;
+    float  pad1;
 };
 
 StructuredBuffer<GlobeData> tGlobes     : register(t5);
@@ -50,12 +54,14 @@ GlobeVSOut VSGlobes(uint vid : SV_VertexID, uint iid : SV_InstanceID)
     };
     float2 c = corners[vid];
 
-    // Bounding billboard centered around the globe + pedestal + floor contact shadow
+    // Bounding billboard centered around the globe + pedestal (or hanging cap + string)
     float r = g.radius;
-    float lift = g.hoverAmt * (r * 0.08);
-    float3 center = g.basePos + float3(0.0, r * 1.15 + lift, 0.0);
+    float lift = g.hoverAmt * (r * 0.08) * (1.0 - g.ornamentAmt);
+    float3 center = (g.ornamentAmt > 0.5)
+        ? (g.basePos + float3(sin(g.swayAngle) * r * 0.35, r * 0.22, 0.0))
+        : (g.basePos + float3(0.0, r * 1.15 + lift, 0.0));
     float halfW = r * 1.75;
-    float halfH = r * 1.65;
+    float halfH = r * 1.85;
 
     float3 wp = center + gCameraRight * (c.x * halfW) + gCameraUp * (c.y * halfH);
     o.pos = ProjectWorld(wp);
@@ -138,11 +144,49 @@ float3 CalcPedestalNormal(float3 lp, float r)
     return normalize(n);
 }
 
+// Sculpted golden Christmas bauble crown cap + eyelet ring + hanging thread (local to sphereC)
+float sdOrnamentCap(float3 lp, float r, out int matId)
+{
+    // Fluted gold crown cap sitting on top of the glass sphere
+    float dCap = sdCylinderY(lp - float3(0, r * 1.02, 0), r * 0.14, r * 0.28) - r * 0.03;
+    // Small brass collar lip
+    float dLip = sdCylinderY(lp - float3(0, r * 0.94, 0), r * 0.05, r * 0.34) - r * 0.02;
+    float dCrown = smin(dCap, dLip, r * 0.03);
+    // Eyelet ring
+    float2 q = float2(length(lp.xy - float2(0, r * 1.24)) - r * 0.12, lp.z);
+    float dRing = length(q) - r * 0.032;
+    // Thin golden hanging thread rising to the tree branch
+    float dThread = sdCapsule(lp, float3(0, r * 1.32, 0), float3(0, r * 2.15, 0), r * 0.018);
+
+    float dMetal = min(dCrown, dRing);
+    if (dThread < dMetal)
+    {
+        matId = 2; // golden thread
+        return dThread;
+    }
+    matId = 1; // polished gold brass
+    return dMetal;
+}
+
+float3 CalcOrnamentCapNormal(float3 lp, float r)
+{
+    int m;
+    float e = r * 0.012;
+    float3 n = float3(
+        sdOrnamentCap(lp + float3(e, 0, 0), r, m) - sdOrnamentCap(lp - float3(e, 0, 0), r, m),
+        sdOrnamentCap(lp + float3(0, e, 0), r, m) - sdOrnamentCap(lp - float3(0, e, 0), r, m),
+        sdOrnamentCap(lp + float3(0, 0, e), r, m) - sdOrnamentCap(lp - float3(0, 0, e), r, m)
+    );
+    return normalize(n);
+}
+
 float4 PSGlobes(GlobeVSOut input) : SV_Target0
 {
     GlobeData g = tGlobes[input.idx];
     float r = g.radius;
     if (r <= 0.0001) discard;
+
+    bool isOrnament = (g.ornamentAmt > 0.5);
 
     float2 uv = input.pos.xy * gInvResolution;
     float2 ndc = uv * 2.0 - 1.0;
@@ -152,17 +196,19 @@ float4 PSGlobes(GlobeVSOut input) : SV_Target0
     float3 rd = normalize(gCameraFwd + ndc.x * gAspect * gFovScale * gCameraRight + ndc.y * gFovScale * gCameraUp);
     float sceneDepth = tSceneDepth.SampleLevel(sLinearClamp, uv, 0) * 12.0;
 
-    float lift = g.hoverAmt * (r * 0.05);
+    float lift = isOrnament ? 0.0 : (g.hoverAmt * (r * 0.05));
     float3 basePos = g.basePos;
     float pedH = r * 0.42;
-    float3 sphereC = basePos + float3(0.0, pedH + r * 0.84 + lift, 0.0);
+    float3 sphereC = isOrnament
+        ? (basePos + float3(sin(g.swayAngle) * r * 0.35, -abs(sin(g.swayAngle)) * r * 0.08, 0.0))
+        : (basePos + float3(0.0, pedH + r * 0.84 + lift, 0.0));
 
     float4 outCol = float4(0, 0, 0, 0);
 
     // ------------------------------------------------------------
-    // 1. Contact shadow & warm refracted caustic on the shelf surface
+    // 1. Contact shadow & warm refracted caustic on the shelf surface (standing globes only)
     // ------------------------------------------------------------
-    if (abs(rd.y) > 0.001)
+    if (!isOrnament && abs(rd.y) > 0.001)
     {
         float tPlane = (basePos.y - ro.y) / rd.y;
         if (tPlane > 0.05 && tPlane < sceneDepth + 0.08)
@@ -172,14 +218,12 @@ float4 PSGlobes(GlobeVSOut input) : SV_Target0
             float dist = length(dXZ);
             if (dist < r * 1.65)
             {
-                // Soft grounded contact shadow right under the pedestal
-                float sh = exp(-pow(dist / (r * 0.92), 2.1)) * 0.72;
+                float sh = exp(-pow(max(dist, 0.0) / (r * 0.92), 2.1)) * 0.72;
 
-                // Subtle warm firelight caustic focused through the glass sphere onto the shelf
                 float2 fromFire = normalize(basePos.xz - gLightPos.xz + float2(1e-4, 1e-4));
                 float2 caustCenter = fromFire * (r * 0.55);
                 float cDist = length(dXZ - caustCenter);
-                float caustic = exp(-pow(cDist / (r * 0.52), 2.0)) * 0.34 * gLightIntensity;
+                float caustic = exp(-pow(max(cDist, 0.0) / (r * 0.52), 2.0)) * 0.34 * gLightIntensity;
                 float3 caustCol = gLightColor * caustic;
 
                 outCol = float4(caustCol, sh);
@@ -188,77 +232,123 @@ float4 PSGlobes(GlobeVSOut input) : SV_Target0
     }
 
     // ------------------------------------------------------------
-    // 2. 3D Turned Wood & Brass Pedestal (raymarched inside tight sphere bound)
+    // 2. 3D Turned Wood & Brass Pedestal (standing) OR Gold Ornament Cap & Thread (tree)
     // ------------------------------------------------------------
     float tp0, tp1;
     bool hitPed = false;
     float tPedHit = 1e6;
-    if (IntersectSphere(ro, rd, basePos + float3(0, pedH * 0.5, 0), r * 0.95, tp0, tp1))
+    if (!isOrnament)
     {
-        float t = max(tp0, 0.05);
-        int pedMat = 0;
-        [loop]
-        for (int s = 0; s < 22; ++s)
+        if (IntersectSphere(ro, rd, basePos + float3(0, pedH * 0.5, 0), r * 0.95, tp0, tp1))
         {
-            float3 p = ro + rd * t;
-            float d = sdPedestal(p - basePos, r, pedMat);
-            if (d < r * 0.006)
+            float t = max(tp0, 0.05);
+            int pedMat = 0;
+            [loop]
+            for (int s = 0; s < 22; ++s)
             {
-                if (t < sceneDepth + 0.04)
+                float3 p = ro + rd * t;
+                float d = sdPedestal(p - basePos, r, pedMat);
+                if (d < r * 0.006)
                 {
-                    hitPed = true;
-                    tPedHit = t;
-                    float3 n = CalcPedestalNormal(p - basePos, r);
-                    float3 v = -rd;
-
-                    float3 albedo;
-                    float rough, metal;
-                    if (pedMat == 1) // Polished brass collar
+                    if (t < sceneDepth + 0.04)
                     {
-                        albedo = float3(0.86, 0.65, 0.24);
-                        rough = 0.20;
-                        metal = 0.94;
+                        hitPed = true;
+                        tPedHit = t;
+                        float3 n = CalcPedestalNormal(p - basePos, r);
+                        float3 v = -rd;
+
+                        float3 albedo;
+                        float rough, metal;
+                        if (pedMat == 1)
+                        {
+                            albedo = float3(0.86, 0.65, 0.24);
+                            rough = 0.20;
+                            metal = 0.94;
+                        }
+                        else
+                        {
+                            float grain = ValueNoise3D(p * 48.0);
+                            albedo = lerp(float3(0.065, 0.026, 0.014), float3(0.145, 0.058, 0.028), grain);
+                            rough = lerp(0.24, 0.38, grain);
+                            metal = 0.05;
+                        }
+
+                        float3 lVec = gLightPos - p;
+                        float lDist = length(lVec);
+                        float3 lDir = lVec / max(lDist, 0.001);
+                        float atten = gLightIntensity / (0.28 + lDist * lDist * 0.90);
+                        float3 lit = GlobePBR(n, v, lDir, albedo, rough, metal, gLightColor * atten * 3.0);
+
+                        float3 fillDir = normalize(float3(-0.35, 0.85, 0.45));
+                        lit += GlobePBR(n, v, fillDir, albedo, rough, metal, float3(0.20, 0.24, 0.34));
+                        lit += albedo * float3(0.06, 0.06, 0.08);
+
+                        if (g.hoverAmt > 0.01 || g.selectAmt > 0.01)
+                        {
+                            float rim = pow(max(1e-4, 1.0 - max(dot(n, v), 0.0)), 2.5);
+                            lit += float3(1.0, 0.72, 0.25) * rim * max(g.hoverAmt, g.selectAmt * 0.75) * 0.85;
+                        }
+
+                        outCol = float4(lit, 1.0);
                     }
-                    else // Dark varnished mahogany wood
-                    {
-                        float grain = ValueNoise3D(p * 48.0);
-                        albedo = lerp(float3(0.065, 0.026, 0.014), float3(0.145, 0.058, 0.028), grain);
-                        rough = lerp(0.24, 0.38, grain);
-                        metal = 0.05;
-                    }
-
-                    // Live dynamic firelight
-                    float3 lVec = gLightPos - p;
-                    float lDist = length(lVec);
-                    float3 lDir = lVec / max(lDist, 0.001);
-                    float atten = gLightIntensity / (0.28 + lDist * lDist * 0.90);
-                    float3 lit = GlobePBR(n, v, lDir, albedo, rough, metal, gLightColor * atten * 3.0);
-
-                    // Cool room top-front fill light
-                    float3 fillDir = normalize(float3(-0.35, 0.85, 0.45));
-                    lit += GlobePBR(n, v, fillDir, albedo, rough, metal, float3(0.20, 0.24, 0.34));
-                    lit += albedo * float3(0.06, 0.06, 0.08);
-
-                    if (g.hoverAmt > 0.01 || g.selectAmt > 0.01)
-                    {
-                        float rim = pow(max(1e-4, 1.0 - max(dot(n, v), 0.0)), 2.5);
-                        lit += float3(1.0, 0.72, 0.25) * rim * max(g.hoverAmt, g.selectAmt * 0.75) * 0.85;
-                    }
-
-                    outCol = float4(lit, 1.0);
+                    break;
                 }
-                break;
+                t += max(d, r * 0.012);
+                if (t > tp1) break;
             }
-            t += max(d, r * 0.012);
-            if (t > tp1) break;
+        }
+    }
+    else
+    {
+        // Hanging Christmas ornament crown cap + eyelet + golden thread on top of the sphere
+        if (IntersectSphere(ro, rd, sphereC + float3(0, r * 1.45, 0), r * 0.85, tp0, tp1))
+        {
+            float t = max(tp0, 0.05);
+            int capMat = 1;
+            [loop]
+            for (int s = 0; s < 20; ++s)
+            {
+                float3 p = ro + rd * t;
+                float d = sdOrnamentCap(p - sphereC, r, capMat);
+                if (d < r * 0.006)
+                {
+                    if (t < sceneDepth + 0.14)
+                    {
+                        hitPed = true;
+                        tPedHit = t;
+                        float3 n = CalcOrnamentCapNormal(p - sphereC, r);
+                        float3 v = -rd;
+
+                        float3 albedo = (capMat == 2) ? float3(0.95, 0.78, 0.32) : float3(0.92, 0.70, 0.24);
+                        float rough = (capMat == 2) ? 0.35 : 0.16;
+                        float metal = 0.96;
+
+                        float3 lVec = gLightPos - p;
+                        float lDist = length(lVec);
+                        float3 lDir = lVec / max(lDist, 0.001);
+                        float atten = gLightIntensity / (0.28 + lDist * lDist * 0.85);
+                        float3 lit = GlobePBR(n, v, lDir, albedo, rough, metal, gLightColor * atten * 3.4);
+
+                        float3 fillDir = normalize(float3(-0.35, 0.85, 0.45));
+                        lit += GlobePBR(n, v, fillDir, albedo, rough, metal, float3(0.28, 0.30, 0.38));
+                        lit += albedo * float3(0.10, 0.09, 0.06);
+
+                        outCol = float4(lit, 1.0);
+                    }
+                    break;
+                }
+                t += max(d, r * 0.012);
+                if (t > tp1) break;
+            }
         }
     }
 
     // ------------------------------------------------------------
-    // 3. 3D Ultra-Realistic Water-Filled Glass Snow Globe
+    // 3. 3D Ultra-Realistic Water-Filled Glass Snow Globe / Christmas Bauble
     // ------------------------------------------------------------
     float ts0, ts1;
-    if (IntersectSphere(ro, rd, sphereC, r, ts0, ts1) && ts0 > 0.05 && ts0 < sceneDepth + 0.03)
+    float depthBias = isOrnament ? 0.16 : 0.03;
+    if (IntersectSphere(ro, rd, sphereC, r, ts0, ts1) && ts0 > 0.05 && ts0 < sceneDepth + depthBias)
     {
         // Only render glass if it is in front of the pedestal hit
         if (!hitPed || ts0 < tPedHit)

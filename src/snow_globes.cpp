@@ -29,7 +29,28 @@ namespace
     constexpr float kHearthZMin  =  0.54f; // clear of firebox grate
     constexpr float kHearthZMax  =  0.88f;
 
+    // Two side wall shelves (left above antique clock, right beside Christmas tree)
+    constexpr float kSideShelfY  = 0.822f;
+    constexpr float kSideZMin    = 0.22f;
+    constexpr float kSideZMax    = 0.43f;
+    constexpr float kLeftXMin    = -1.98f;
+    constexpr float kLeftXMax    = -1.06f;
+    constexpr float kRightXMin   =  1.06f;
+    constexpr float kRightXMax   =  1.72f;
+
+    // Christmas tree hanging ornament canopy on the right
+    constexpr float kTreeXMin    = 1.50f;
+    constexpr float kTreeXMax    = 2.12f;
+    constexpr float kTreeYMin    = 0.24f;
+    constexpr float kTreeYMax    = 1.88f;
+    constexpr float kTreeZ       = 0.58f;
+
     constexpr float kGravity     = -7.2f;
+
+    bool IsInTreeZone(float x, float y)
+    {
+        return (x >= 1.46f && x <= 2.22f && y >= 0.18f && y <= 1.96f);
+    }
 
     float ClampF(float v, float lo, float hi)
     {
@@ -460,20 +481,24 @@ void SnowGlobeIcons::ApplyDefaultShelfLayout()
     const size_t n = m_items.size();
     if (n == 0) return;
 
-    size_t topCount = (n + 1) / 2;
-    size_t botCount = n - topCount;
+    // Distribute across all 4 physical shelves: Mantel (0), Hearth (1), Left Wall Shelf (2), Right Wall Shelf (3)
+    size_t leftCount  = (n >= 8)  ? std::min<size_t>(8, std::max<size_t>(2, n / 7)) : 0;
+    size_t rightCount = (n >= 10) ? std::min<size_t>(6, std::max<size_t>(2, n / 9)) : 0;
+    size_t rem        = n - leftCount - rightCount;
+    size_t topCount   = (rem + 1) / 2;
+    size_t botCount   = rem - topCount;
 
-    auto layoutSurface = [&](size_t startIdx, size_t count, float shelfY, float xMin, float xMax, float zBack, float zFront, int shelfRow)
+    auto layoutSurface = [&](size_t startIdx, size_t count, float shelfY, float xMin, float xMax, float zBack, float zFront, int shelfRow, size_t maxSingleRow)
     {
         if (count == 0) return;
 
         float spanX = xMax - xMin;
-        size_t depthRows = (count <= 14) ? 1 : 2;
-        if (count > 36) depthRows = 3;
+        size_t depthRows = (count <= maxSingleRow) ? 1 : 2;
+        if (count > maxSingleRow * 2 + 4) depthRows = 3;
 
         size_t perRow = (count + depthRows - 1) / depthRows;
         float slotW = spanX / static_cast<float>(std::max<size_t>(1, perRow));
-        float r = ClampF(slotW * 0.43f, 0.036f, 0.068f);
+        float r = ClampF(slotW * 0.43f, 0.036f, 0.066f);
 
         for (size_t i = 0; i < count; ++i)
         {
@@ -481,7 +506,7 @@ void SnowGlobeIcons::ApplyDefaultShelfLayout()
             size_t col = i % perRow;
             size_t colsInRow = (row + 1 == depthRows) ? (count - row * perRow) : perRow;
 
-            float rowFrac = (depthRows <= 1) ? 0.65f : static_cast<float>(row) / static_cast<float>(depthRows - 1);
+            float rowFrac = (depthRows <= 1) ? 0.60f : static_cast<float>(row) / static_cast<float>(depthRows - 1);
             float wz = zBack + rowFrac * (zFront - zBack);
 
             float pad = r * 1.15f;
@@ -497,14 +522,18 @@ void SnowGlobeIcons::ApplyDefaultShelfLayout()
             item.wy = shelfY;
             item.wz = wz;
             item.vx = item.vy = item.vz = 0.0f;
+            item.swayAngle = item.swayVel = 0.0f;
             item.resting = true;
             item.worldRadius = r;
             item.shelfRow = shelfRow;
         }
     };
 
-    layoutSurface(0, topCount, kMantelY, kMantelXMin, kMantelXMax, 0.30f, 0.44f, 0);
-    layoutSurface(topCount, botCount, kHearthY, kHearthXMin, kHearthXMax, 0.60f, 0.86f, 1);
+    size_t idx = 0;
+    layoutSurface(idx, topCount,   kMantelY,    kMantelXMin, kMantelXMax, 0.30f, 0.44f, 0, 14); idx += topCount;
+    layoutSurface(idx, botCount,   kHearthY,    kHearthXMin, kHearthXMax, 0.60f, 0.86f, 1, 14); idx += botCount;
+    layoutSurface(idx, leftCount,  kSideShelfY, kLeftXMin,   kLeftXMax,   0.26f, 0.40f, 2, 5);  idx += leftCount;
+    layoutSurface(idx, rightCount, kSideShelfY, kRightXMin,  kRightXMax,  0.26f, 0.40f, 3, 4);
 }
 
 void SnowGlobeIcons::LoadSavedLayout()
@@ -544,6 +573,27 @@ void SnowGlobeIcons::LoadSavedLayout()
                 it.wz = ClampF(sp.z, kMantelZMin, kMantelZMax);
                 it.shelfRow = 0;
             }
+            else if (sp.row == 2)
+            {
+                it.wx = ClampF(sp.x, kLeftXMin + it.worldRadius, kLeftXMax - it.worldRadius);
+                it.wy = kSideShelfY;
+                it.wz = ClampF(sp.z, kSideZMin, kSideZMax);
+                it.shelfRow = 2;
+            }
+            else if (sp.row == 3)
+            {
+                it.wx = ClampF(sp.x, kRightXMin + it.worldRadius, kRightXMax - it.worldRadius);
+                it.wy = kSideShelfY;
+                it.wz = ClampF(sp.z, kSideZMin, kSideZMax);
+                it.shelfRow = 3;
+            }
+            else if (sp.row == 4)
+            {
+                it.wx = ClampF(sp.x, kTreeXMin, kTreeXMax);
+                it.wy = ClampF(sp.y, kTreeYMin, kTreeYMax);
+                it.wz = kTreeZ;
+                it.shelfRow = 4;
+            }
             else
             {
                 it.wx = ClampF(sp.x, kHearthXMin + it.worldRadius, kHearthXMax - it.worldRadius);
@@ -576,9 +626,11 @@ void SnowGlobeIcons::UpdateProjections()
 {
     for (auto& it : m_items)
     {
-        float sphereY = it.wy + it.worldRadius * 1.26f;
+        bool isOrn = (it.shelfRow == 4);
+        float sphereX = it.wx + (isOrn ? std::sin(it.swayAngle) * it.worldRadius * 0.35f : 0.0f);
+        float sphereY = isOrn ? it.wy : (it.wy + it.worldRadius * 1.26f);
         float camZ = 3.0f;
-        ProjectWorldToScreen(it.wx, sphereY, it.wz, it.screenCx, it.screenCy, &camZ);
+        ProjectWorldToScreen(sphereX, sphereY, it.wz, it.screenCx, it.screenCy, &camZ);
         float baseX = 0.0f;
         ProjectWorldToScreen(it.wx, it.wy, it.wz, baseX, it.screenBaseY);
         it.screenRadius = std::max(14.0f, (it.worldRadius / (std::max(0.2f, camZ) * 0.42f)) * (0.5f * static_cast<float>(m_height)));
@@ -635,6 +687,10 @@ void SnowGlobeIcons::RefreshGPUOrderAndUpload()
         g.seed = static_cast<float>(it.seed & 0xFFFFu) / 65535.0f;
         g.hoverAmt = ClampF(std::max(it.hoverAmt, it.shakeEnergy), 0.0f, 1.5f);
         g.selectAmt = it.selectAmt;
+        g.ornamentAmt = (it.shelfRow == 4) ? 1.0f : 0.0f;
+        g.swayAngle = it.swayAngle;
+        g.pad0 = 0.0f;
+        g.pad1 = 0.0f;
     }
 
     // Sort GPU draw list back-to-front by Z without touching m_items indices!
@@ -679,7 +735,9 @@ void SnowGlobeIcons::KeepAboveDesktop()
 
 void SnowGlobeIcons::StepPhysics(float dt)
 {
+    static float sTreeClock = 0.0f;
     float subDt = std::min(dt, 0.033f);
+    sTreeClock += subDt;
     bool anyMoved = false;
     bool allResting = true;
 
@@ -705,12 +763,17 @@ void SnowGlobeIcons::StepPhysics(float dt)
             }
         }
 
-        // Smoothly adjust depth Z depending on whether user is holding globe near mantel height or hearth height
-        float desiredZ = (targetY > 1.05f) ? 0.39f : 0.74f;
+        // Smoothly adjust depth Z & preview ornament mode when dragging over the Christmas tree!
+        bool overTree = IsInTreeZone(targetX, targetY);
+        float desiredZ = overTree ? kTreeZ : ((targetY > 1.05f) ? 0.39f : ((targetY > 0.55f && (targetX < -0.95f || targetX > 0.95f)) ? 0.34f : 0.74f));
         m_dragPlaneZ += (desiredZ - m_dragPlaneZ) * std::min(1.0f, subDt * 10.0f);
 
-        targetX = ClampF(targetX, -1.52f, 1.52f);
+        targetX = ClampF(targetX, -2.08f, 2.15f);
         targetY = ClampF(targetY, kHearthY + 0.02f, 2.05f);
+
+        d.shelfRow = overTree ? 4 : d.shelfRow;
+        if (!overTree && d.shelfRow == 4)
+            d.shelfRow = 1; // morph back into standing snow globe when pulled off the tree
 
         // Responsive spring-damper velocity so tossing & shaking feel physically weighted
         float kSpring = 26.0f;
@@ -723,18 +786,64 @@ void SnowGlobeIcons::StepPhysics(float dt)
         d.wy += d.vy * subDt;
         d.wz += d.vz * subDt;
 
+        if (overTree)
+            d.swayAngle = ClampF(-d.vx * 0.22f, -0.45f, 0.45f);
+        else
+            d.swayAngle *= 0.85f;
+
         float speed = std::sqrt(d.vx*d.vx + d.vy*d.vy + d.vz*d.vz);
         d.shakeEnergy = std::min(1.4f, std::max(d.shakeEnergy, speed * 0.45f));
         anyMoved = true;
     }
 
-    // 2. Gravity, trajectory & landing ONLY on physical horizontal surfaces (Mantel or Hearth)
+    // 2. Gravity, trajectory & landing ONLY on physical surfaces (4 shelves + Christmas tree!)
+    auto clampOnShelf = [](GlobeItem& g) {
+        if (g.shelfRow == 0)
+        {
+            g.wx = ClampF(g.wx, kMantelXMin + g.worldRadius, kMantelXMax - g.worldRadius);
+            g.wz = ClampF(g.wz, kMantelZMin, kMantelZMax);
+        }
+        else if (g.shelfRow == 2)
+        {
+            g.wx = ClampF(g.wx, kLeftXMin + g.worldRadius, kLeftXMax - g.worldRadius);
+            g.wz = ClampF(g.wz, kSideZMin, kSideZMax);
+        }
+        else if (g.shelfRow == 3)
+        {
+            g.wx = ClampF(g.wx, kRightXMin + g.worldRadius, kRightXMax - g.worldRadius);
+            g.wz = ClampF(g.wz, kSideZMin, kSideZMax);
+        }
+        else if (g.shelfRow == 4)
+        {
+            g.wx = ClampF(g.wx, kTreeXMin, kTreeXMax);
+            g.wy = ClampF(g.wy, kTreeYMin, kTreeYMax);
+            g.wz = kTreeZ;
+        }
+        else
+        {
+            g.wx = ClampF(g.wx, kHearthXMin + g.worldRadius, kHearthXMax - g.worldRadius);
+            g.wz = ClampF(g.wz, kHearthZMin, kHearthZMax);
+        }
+    };
+
     for (size_t i = 0; i < m_items.size(); ++i)
     {
         if (m_isDragging && static_cast<int>(i) == m_dragIndex)
             continue;
 
         auto& it = m_items[i];
+
+        // Hanging Christmas tree ornament: damped harmonic pendulum sway!
+        if (it.shelfRow == 4 && it.resting)
+        {
+            float ambientTarget = std::sin(sTreeClock * 1.15f + static_cast<float>(it.seed & 0xFFu) * 0.13f) * 0.045f;
+            float accel = -14.0f * (it.swayAngle - ambientTarget) - 2.6f * it.swayVel;
+            it.swayVel += accel * subDt;
+            it.swayAngle = ClampF(it.swayAngle + it.swayVel * subDt, -0.55f, 0.55f);
+            m_gpuStatesDirty = true;
+            continue;
+        }
+
         if (!it.resting)
         {
             allResting = false;
@@ -746,9 +855,8 @@ void SnowGlobeIcons::StepPhysics(float dt)
             it.vx *= drag;
             it.vz *= drag;
 
-            // If falling below mantelpiece height, gently guide Z forward onto the stone hearth
-            // so globes dropped in mid-air NEVER fall into the fire or behind the hearth!
-            if (it.wy < kMantelY - 0.05f)
+            // If falling below side-shelf height, gently guide into hearth zone so it never falls into the fire
+            if (it.wy < kSideShelfY - 0.06f)
             {
                 float targetZ = ClampF(it.wz, kHearthZMin + 0.04f, kHearthZMax - 0.04f);
                 it.vz += (targetZ - it.wz) * 9.0f * subDt;
@@ -760,25 +868,19 @@ void SnowGlobeIcons::StepPhysics(float dt)
             it.wy += it.vy * subDt;
             it.wz += it.vz * subDt;
 
-            // Check landing on Mantelpiece surface (only if over mantel X and falling from above!)
-            bool overMantelX = (it.wx >= kMantelXMin + it.worldRadius * 0.5f &&
-                                it.wx <= kMantelXMax - it.worldRadius * 0.5f);
-            bool nearMantelZ = (it.wz >= kMantelZMin - 0.14f && it.wz <= kMantelZMax + 0.14f);
-
-            if (overMantelX && nearMantelZ && prevY >= kMantelY - 0.02f && it.wy <= kMantelY && it.vy <= 0.0f)
-            {
-                it.wy = kMantelY;
-                it.wz = ClampF(it.wz, kMantelZMin, kMantelZMax);
-                it.wx = ClampF(it.wx, kMantelXMin + it.worldRadius, kMantelXMax - it.worldRadius);
-                it.shelfRow = 0;
+            auto landOnShelf = [&](float shelfY, float xMin, float xMax, float zMin, float zMax, int rowId, float bounceCoef) {
+                it.wy = shelfY;
+                it.wx = ClampF(it.wx, xMin + it.worldRadius, xMax - it.worldRadius);
+                it.wz = ClampF(it.wz, zMin, zMax);
+                it.shelfRow = rowId;
 
                 float impact = std::abs(it.vy);
                 if (impact > 0.24f)
                 {
-                    it.vy = impact * 0.34f; // crisp glass-on-wood bounce!
+                    it.vy = impact * bounceCoef;
                     it.vx *= 0.62f;
                     it.vz *= 0.62f;
-                    it.shakeEnergy = std::min(1.4f, it.shakeEnergy + impact * 0.4f);
+                    it.shakeEnergy = std::min(1.4f, it.shakeEnergy + impact * 0.38f);
                 }
                 else
                 {
@@ -791,71 +893,85 @@ void SnowGlobeIcons::StepPhysics(float dt)
                         it.resting = true;
                     }
                 }
+            };
+
+            bool overMantel = (it.wx >= kMantelXMin + it.worldRadius * 0.5f && it.wx <= kMantelXMax - it.worldRadius * 0.5f &&
+                               it.wz >= kMantelZMin - 0.14f && it.wz <= kMantelZMax + 0.14f);
+            bool overLeft   = (it.wx >= kLeftXMin + it.worldRadius * 0.4f && it.wx <= kLeftXMax - it.worldRadius * 0.4f &&
+                               it.wz >= kSideZMin - 0.16f && it.wz <= kSideZMax + 0.16f);
+            bool overRight  = (it.wx >= kRightXMin + it.worldRadius * 0.4f && it.wx <= kRightXMax - it.worldRadius * 0.4f &&
+                               it.wz >= kSideZMin - 0.16f && it.wz <= kSideZMax + 0.16f);
+
+            if (overMantel && prevY >= kMantelY - 0.02f && it.wy <= kMantelY && it.vy <= 0.0f)
+            {
+                landOnShelf(kMantelY, kMantelXMin, kMantelXMax, kMantelZMin, kMantelZMax, 0, 0.34f);
             }
-            // Check landing on Stone Hearth floor (always catches any globe that fell off mantel or mid-air)
+            else if (overLeft && prevY >= kSideShelfY - 0.02f && it.wy <= kSideShelfY && it.vy <= 0.0f)
+            {
+                landOnShelf(kSideShelfY, kLeftXMin, kLeftXMax, kSideZMin, kSideZMax, 2, 0.33f);
+            }
+            else if (overRight && prevY >= kSideShelfY - 0.02f && it.wy <= kSideShelfY && it.vy <= 0.0f)
+            {
+                landOnShelf(kSideShelfY, kRightXMin, kRightXMax, kSideZMin, kSideZMax, 3, 0.33f);
+            }
             else if (it.wy <= kHearthY)
             {
-                it.wy = kHearthY;
-                it.wx = ClampF(it.wx, kHearthXMin + it.worldRadius, kHearthXMax - it.worldRadius);
-                it.wz = ClampF(it.wz, kHearthZMin, kHearthZMax);
-                it.shelfRow = 1;
-
-                float impact = std::abs(it.vy);
-                if (impact > 0.24f)
-                {
-                    it.vy = impact * 0.30f; // crisp bounce on stone hearth
-                    it.vx *= 0.60f;
-                    it.vz *= 0.60f;
-                    it.shakeEnergy = std::min(1.4f, it.shakeEnergy + impact * 0.35f);
-                }
-                else
-                {
-                    it.vy = 0.0f;
-                    it.vx *= 0.55f;
-                    it.vz *= 0.55f;
-                    if (std::abs(it.vx) < 0.03f && std::abs(it.vz) < 0.03f)
-                    {
-                        it.vx = it.vz = 0.0f;
-                        it.resting = true;
-                    }
-                }
+                landOnShelf(kHearthY, kHearthXMin, kHearthXMax, kHearthZMin, kHearthZMax, 1, 0.30f);
             }
 
             anyMoved = true;
         }
         else if (std::abs(it.vx) > 0.005f || std::abs(it.vz) > 0.005f)
         {
-            // Horizontal friction slide after being bumped by another globe
             allResting = false;
             it.wx += it.vx * subDt;
             it.wz += it.vz * subDt;
             float fric = std::exp(-9.0f * subDt);
             it.vx *= fric;
             it.vz *= fric;
-
-            if (it.shelfRow == 0)
-            {
-                it.wx = ClampF(it.wx, kMantelXMin + it.worldRadius, kMantelXMax - it.worldRadius);
-                it.wz = ClampF(it.wz, kMantelZMin, kMantelZMax);
-            }
-            else
-            {
-                it.wx = ClampF(it.wx, kHearthXMin + it.worldRadius, kHearthXMax - it.worldRadius);
-                it.wz = ClampF(it.wz, kHearthZMin, kHearthZMax);
-            }
+            clampOnShelf(it);
             if (std::abs(it.vx) < 0.008f && std::abs(it.vz) < 0.008f)
                 it.vx = it.vz = 0.0f;
             anyMoved = true;
         }
     }
 
-    // 3. Elastic Globe-to-Globe collisions (globes gently nudge neighbors aside and never overlap!)
+    // 3. Elastic Globe-to-Globe collisions (on shelves in XZ, and on Christmas tree in XY!)
     for (size_t i = 0; i < m_items.size(); ++i)
     {
         for (size_t j = i + 1; j < m_items.size(); ++j)
         {
             auto& a = m_items[i];
             auto& b = m_items[j];
+            bool aDrag = (m_isDragging && static_cast<int>(i) == m_dragIndex);
+            bool bDrag = (m_isDragging && static_cast<int>(j) == m_dragIndex);
+
+            if (a.shelfRow == 4 && b.shelfRow == 4)
+            {
+                // Hanging tree ornaments separate neatly in XY so they never overlap on the tree
+                float dx = b.wx - a.wx;
+                float dy = b.wy - a.wy;
+                float minDist = (a.worldRadius + b.worldRadius) * 2.05f;
+                float d2 = dx * dx + dy * dy;
+                if (d2 < minDist * minDist)
+                {
+                    float d = std::sqrt(std::max(d2, 1e-6f));
+                    float nx = (d > 1e-4f) ? (dx / d) : 1.0f;
+                    float ny = (d > 1e-4f) ? (dy / d) : 0.0f;
+                    float overlap = minDist - d;
+                    float wA = aDrag ? 0.0f : (bDrag ? 1.0f : 0.5f);
+                    float wB = bDrag ? 0.0f : (aDrag ? 1.0f : 0.5f);
+                    a.wx -= nx * overlap * wA; a.wy -= ny * overlap * wA;
+                    b.wx += nx * overlap * wB; b.wy += ny * overlap * wB;
+                    a.swayVel -= nx * overlap * 6.0f * wA;
+                    b.swayVel += nx * overlap * 6.0f * wB;
+                    if (a.resting) clampOnShelf(a);
+                    if (b.resting) clampOnShelf(b);
+                    anyMoved = true;
+                }
+                continue;
+            }
+
             if (std::abs(a.wy - b.wy) > (a.worldRadius + b.worldRadius) * 1.4f)
                 continue;
 
@@ -870,9 +986,6 @@ void SnowGlobeIcons::StepPhysics(float dt)
                 float nz = (d > 1e-4f) ? (dz / d) : 0.0f;
                 float overlap = minDist - d;
 
-                bool aDrag = (m_isDragging && static_cast<int>(i) == m_dragIndex);
-                bool bDrag = (m_isDragging && static_cast<int>(j) == m_dragIndex);
-
                 float wA = aDrag ? 0.0f : (bDrag ? 1.0f : 0.5f);
                 float wB = bDrag ? 0.0f : (aDrag ? 1.0f : 0.5f);
 
@@ -881,30 +994,14 @@ void SnowGlobeIcons::StepPhysics(float dt)
                 b.wx += nx * overlap * wB;
                 b.wz += nz * overlap * wB;
 
-                // Transfer gentle collision impulse
                 float impulse = std::min(0.6f, overlap * 5.0f);
                 a.vx -= nx * impulse * wA;
                 a.vz -= nz * impulse * wA;
                 b.vx += nx * impulse * wB;
                 b.vz += nz * impulse * wB;
 
-                auto clampOnShelf = [](GlobeItem& g) {
-                    if (g.resting)
-                    {
-                        if (g.shelfRow == 0)
-                        {
-                            g.wx = ClampF(g.wx, kMantelXMin + g.worldRadius, kMantelXMax - g.worldRadius);
-                            g.wz = ClampF(g.wz, kMantelZMin, kMantelZMax);
-                        }
-                        else
-                        {
-                            g.wx = ClampF(g.wx, kHearthXMin + g.worldRadius, kHearthXMax - g.worldRadius);
-                            g.wz = ClampF(g.wz, kHearthZMin, kHearthZMax);
-                        }
-                    }
-                };
-                clampOnShelf(a);
-                clampOnShelf(b);
+                if (a.resting) clampOnShelf(a);
+                if (b.resting) clampOnShelf(b);
                 anyMoved = true;
             }
         }
@@ -1242,11 +1339,27 @@ LRESULT SnowGlobeIcons::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         if (m_isDragging && m_dragIndex >= 0 && m_dragIndex < static_cast<int>(m_items.size()))
         {
             auto& d = m_items[m_dragIndex];
-            // Clamp throw velocity to natural physical range
-            d.vx = ClampF(d.vx, -2.8f, 2.8f);
-            d.vy = ClampF(d.vy, -2.5f, 2.2f);
-            d.vz = ClampF(d.vz, -1.2f, 1.2f);
-            d.resting = false;
+            if (IsInTreeZone(d.wx, d.wy))
+            {
+                // Hang on the Christmas tree branch as a swaying glass ornament!
+                d.wx = ClampF(d.wx, kTreeXMin, kTreeXMax);
+                d.wy = ClampF(d.wy, kTreeYMin, kTreeYMax);
+                d.wz = kTreeZ;
+                d.shelfRow = 4;
+                d.swayVel = ClampF(-d.vx * 1.4f, -3.5f, 3.5f);
+                d.vx = d.vy = d.vz = 0.0f;
+                d.resting = true;
+                UpdateProjections();
+            }
+            else
+            {
+                // Release into gravity & surface landing physics
+                if (d.shelfRow == 4) d.shelfRow = 1;
+                d.vx = ClampF(d.vx, -2.8f, 2.8f);
+                d.vy = ClampF(d.vy, -2.5f, 2.2f);
+                d.vz = ClampF(d.vz, -1.2f, 1.2f);
+                d.resting = false;
+            }
             m_needSaveAfterSettle = true;
             m_gpuStatesDirty = true;
             m_overlayDirty = true;

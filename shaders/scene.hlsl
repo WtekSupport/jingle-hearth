@@ -202,6 +202,57 @@ float2 MapScene(float3 p, out int outMat)
     float dMantel = min(dMantelMain, dMantelTrim);
     if (dMantel < d) { d = dMantel; outMat = MAT_MANTEL; }
 
+    // 7.5 Two wooden side wall shelves (left above antique clock & right beside Christmas tree) with wrought-iron brackets
+    {
+        // Left shelf: x in [-2.02, -1.04] (center -1.53, halfW 0.49), top surface y = 0.822, z in [0.10, 0.46]
+        float leftShBound = sdBox(p - float3(-1.53, 0.72, 0.28), float3(0.56, 0.20, 0.24));
+        if (leftShBound < d)
+        {
+            if (leftShBound > 0.025)
+            {
+                d = min(d, leftShBound);
+            }
+            else
+            {
+                float dShL = sdRoundBox(p - float3(-1.53, 0.790, 0.28), float3(0.49, 0.022, 0.18), 0.010);
+                if (dShL < d) { d = dShL; outMat = MAT_MANTEL; }
+
+                // Two wrought-iron support brackets under left shelf
+                float dBrkL = min(
+                    min(sdCapsule(p, float3(-1.86, 0.765, 0.14), float3(-1.86, 0.62, 0.14), 0.013),
+                        sdCapsule(p, float3(-1.86, 0.62, 0.14), float3(-1.86, 0.765, 0.40), 0.012)),
+                    min(sdCapsule(p, float3(-1.20, 0.765, 0.26), float3(-1.20, 0.62, 0.26), 0.013),
+                        sdCapsule(p, float3(-1.20, 0.62, 0.26), float3(-1.20, 0.765, 0.40), 0.012))
+                );
+                if (dBrkL < d) { d = dBrkL; outMat = MAT_IRON; }
+            }
+        }
+
+        // Right shelf: x in [1.04, 1.76] (center 1.40, halfW 0.36), top surface y = 0.822, z in [0.10, 0.46]
+        float rightShBound = sdBox(p - float3(1.40, 0.72, 0.28), float3(0.44, 0.20, 0.24));
+        if (rightShBound < d)
+        {
+            if (rightShBound > 0.025)
+            {
+                d = min(d, rightShBound);
+            }
+            else
+            {
+                float dShR = sdRoundBox(p - float3(1.40, 0.790, 0.28), float3(0.36, 0.022, 0.18), 0.010);
+                if (dShR < d) { d = dShR; outMat = MAT_MANTEL; }
+
+                // Two wrought-iron support brackets under right shelf
+                float dBrkR = min(
+                    min(sdCapsule(p, float3(1.16, 0.765, 0.26), float3(1.16, 0.62, 0.26), 0.013),
+                        sdCapsule(p, float3(1.16, 0.62, 0.26), float3(1.16, 0.765, 0.40), 0.012)),
+                    min(sdCapsule(p, float3(1.62, 0.765, 0.14), float3(1.62, 0.62, 0.14), 0.013),
+                        sdCapsule(p, float3(1.62, 0.62, 0.14), float3(1.62, 0.765, 0.40), 0.012))
+                );
+                if (dBrkR < d) { d = dBrkR; outMat = MAT_IRON; }
+            }
+        }
+    }
+
     // 8. Optional Festive Decor
     if (gDecorEnabled > 0.5)
     {

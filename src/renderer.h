@@ -17,6 +17,10 @@ struct SnowGlobeRenderItem
     float seed;
     float hoverAmt;
     float selectAmt;
+    float ornamentAmt;
+    float swayAngle;
+    float pad0;
+    float pad1;
 };
 
 class SecondaryOutput

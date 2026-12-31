@@ -35,6 +35,8 @@ struct GlobeItem
     float hoverAmt = 0.0f;
     float selectAmt = 0.0f;
     float shakeEnergy = 0.0f;      // Swirls snow faster when dragged/bounced
+    float swayAngle = 0.0f;        // Pendulum sway when hanging on tree
+    float swayVel = 0.0f;
 };
 
 class SnowGlobeIcons
